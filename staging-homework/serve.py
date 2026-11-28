@@ -24,6 +24,8 @@ SHAPES={
     "submit":{"action","childId","assignmentId","confirmed"},
     "assignments":{"action"},
     "childAssignments":{"action","childId"},
+    "openQuiz":{"action","childId","assignmentId"},
+    "submitQuiz":{"action","childId","assignmentId","answers","confirmed"},
     "list":{"action","childId"},
     "feedback":{"action","childId","submissionId"},
     "delete":{"action","childId","submissionId"},
@@ -75,6 +77,10 @@ def dispatch(store,body,token):
         store.logout(token)
         return {"ok":True}
     child=body["childId"]
+    if action in ("openQuiz","submitQuiz"):
+        import homework_quiz
+        if action=="openQuiz":return homework_quiz.open_quiz(store,token,child,body["assignmentId"])
+        return homework_quiz.submit(store,token,child,body["assignmentId"],body["answers"],body["confirmed"])
     if action=="submit":
         if not isinstance(body["assignmentId"],str) or not SYNTHETIC_ASSIGNMENT.fullmatch(body["assignmentId"]) or body["confirmed"] is not True:
             raise FamilyError(400,"Synthetic assignment and confirmation required.")

@@ -1,7 +1,8 @@
 (()=>{'use strict';
 const $=id=>document.getElementById(id),status=$('status');
 let token='',generation=0,busy=false,controller=null,legacyAssignments=[],allocatedMode=false,assignments=[];
-function clearImage(){$('confirm').checked=false;}
+function clearQuiz(){$('quizPanel').hidden=true;$('quizQuestions').replaceChildren();$('quizResult').textContent='';}
+function clearImage(){$('confirm').checked=false;clearQuiz();}
 function showAssignment(){
  const a=assignments.find(x=>x.id===$('assignment').value);
  $('assignmentDetail').textContent=a?(a.instructions||'')+(a.dueAt?' · موعد التسليم: '+new Date(a.dueAt).toLocaleString('ar-EG'):'')+(a.closed?' · انتهى موعد التسليم':''):'لا توجد واجبات متاحة لهذا الملف.';
@@ -31,5 +32,35 @@ async function refresh(){const childId=$('child').value;$('submissions').replace
  if(!result.submissions.length)message('لا توجد واجبات لهذا الملف.');}
 $('login').onsubmit=e=>{e.preventDefault();run(async()=>{try{const result=await call({action:'login',email:$('email').value.trim(),password:$('password').value});if(!/^[A-Za-z0-9_-]{43}$/.test(result.token))throw Error('استجابة غير صالحة.');token=result.token;const assignments=await call({action:'assignments'});if(assignments.testOnly!==true)throw Error('بيئة الاختبار غير صالحة.');allocatedMode=assignments.allocatedMode===true;legacyAssignments=allocatedMode?[]:assignments.assignments;const children=await call({action:'children'});for(const c of children.children){const o=document.createElement('option');o.value=c.id;o.textContent=c.nickname;$('child').append(o);}$('login').hidden=true;$('account').hidden=false;message('تم تسجيل الدخول التجريبي.');await refresh();}catch(err){token='';$('child').replaceChildren();$('login').hidden=false;$('account').hidden=true;throw err;}finally{$('password').value='';}});};
 $('upload').onsubmit=e=>{e.preventDefault();run(async()=>{const childId=$('child').value,assignmentId=$('assignment').value;if(!childId||!$('confirm').checked||!assignments.some(a=>a.id===assignmentId&&!a.closed)||!/^synthetic-[a-zA-Z0-9_-]{1,54}$/.test(assignmentId))throw Error('اختاري واجبًا تجريبيًا وأكدي التسليم.');await call({action:'submit',childId,assignmentId,confirmed:true});clearImage();await refresh();message('تم إرسال ورقة التدريب الاصطناعية.');});};
+$('openQuiz').onclick=()=>run(async()=>{
+ const childId=$('child').value,assignmentId=$('assignment').value;clearQuiz();
+ if(!childId||!assignmentId)throw Error('اختاري الواجب.');
+ const value=await call({action:'openQuiz',childId,assignmentId});
+ if(childId!==$('child').value||assignmentId!==$('assignment').value)return;
+ if(value.testOnly!==true)throw Error('بيئة الاختبار غير صالحة.');
+ $('quizPanel').hidden=false;
+ if(value.result){$('quizResult').textContent='النتيجة المحفوظة: '+value.result.correct+' / '+value.result.total;$('quizSubmit').hidden=true;return;}
+ if(value.closed){$('quizResult').textContent='انتهى موعد التسليم.';$('quizSubmit').hidden=true;return;}
+ const items=value.items;if(!Array.isArray(items)||!items.length||items.length>10)throw Error('واجب غير صالح.');
+ const controls=[];
+ for(const q of items){
+  const label=document.createElement('label');label.textContent=q.prompt;
+  let input=document.createElement(q.type==='numeric'?'input':'select');input.required=true;
+  if(q.type==='numeric'){input.type='number';input.min='-1000000';input.max='1000000';input.step='1';}
+  else{input.append(new Option('اختاري الإجابة',''));for(const o of q.type==='true-false'?[{id:'true',label:'صح'},{id:'false',label:'خطأ'}]:q.config.options)input.append(new Option(o.label,o.id));}
+  label.append(input);$('quizQuestions').append(label);controls.push([q,input]);
+ }
+ $('quizSubmit').hidden=false;
+ $('quizSubmit').onclick=()=>run(async()=>{
+  if(childId!==$('child').value||assignmentId!==$('assignment').value||$('quizPanel').hidden)return;
+  const answers=Object.create(null);
+  for(const [q,input] of controls){if(!input.value||!input.checkValidity())throw Error('أجيبي على جميع الأسئلة.');answers[q.id]=q.type==='numeric'?Number(input.value):q.type==='true-false'?input.value==='true':input.value;}
+  if(!confirm('تسليم الإجابات للتصحيح؟ لا يمكن تغييرها بعد التسليم.'))return;
+  const result=await call({action:'submitQuiz',childId,assignmentId,answers,confirmed:true});
+  if(childId!==$('child').value||assignmentId!==$('assignment').value)return;
+  if(result.testOnly!==true||!result.result)throw Error('نتيجة غير صالحة.');
+  $('quizQuestions').replaceChildren();$('quizSubmit').hidden=true;$('quizResult').textContent='النتيجة: '+result.result.correct+' / '+result.result.total+' — تدريب تجريبي مستقل.';
+ });
+});
 $('assignment').onchange=()=>{clearImage();showAssignment();};$('refresh').onclick=()=>run(refresh);$('child').onchange=()=>{clearImage();renderAssignments([]);$('submissions').replaceChildren();if(!busy)run(refresh);};$('logout').onclick=()=>run(async()=>{try{await call({action:'logout'});}finally{clear();message('تم تسجيل الخروج.');}});window.addEventListener('pagehide',clear);
 })();
