@@ -67,6 +67,9 @@ def submit(store, token, child_id, assignment_id, raw, confirmed):
         if os.environ.get("LOLO_HOMEWORK_CHILD_ASSIGNMENTS")=="true":
             from homework_assignments import require_allocated
             require_allocated(db,child,assignment_id)
+            from homework_quiz import enabled as quiz_enabled
+            if quiz_enabled() and db.execute("SELECT 1 FROM lolo_homework_quizzes WHERE assignment_id=%s",(assignment_id,)).fetchone():
+                raise FamilyError(409,"Interactive assignment requires quiz submission.")
         db.execute("DELETE FROM lolo_homework_submissions WHERE child_id=%s AND expires_at<=CURRENT_TIMESTAMP",(child,))
         count=db.execute("SELECT count(*) FROM lolo_homework_submissions WHERE child_id=%s",(child,)).fetchone()[0]
         if count>=MAX_PER_CHILD:

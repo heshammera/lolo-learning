@@ -36,6 +36,8 @@ on:
       - 'tests/test_billing.py'
       - 'homework_storage.py'
       - 'homework_assignments.py'
+      - 'homework_quiz.py'
+      - 'tests/test_homework_quiz.py'
       - 'scripts/assign_homework.py'
       - 'homework_review.py'
       - 'staging-homework/**'
