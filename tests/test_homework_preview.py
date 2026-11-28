@@ -46,6 +46,13 @@ class PreviewTests(unittest.TestCase):
             with patch.object(preview,"list_owned",return_value=[{"id":"a","assignmentId":"synthetic-x"},{"id":"b","assignmentId":"real"}]):
                 self.assertEqual(preview.dispatch(store,{"action":"list","childId":"id"},"token"),{"submissions":[{"id":"a","assignmentId":"synthetic-x"}]})
                 with self.assertRaises(FamilyError):preview.dispatch(store,{"action":"delete","childId":"id","submissionId":"b"},"token")
+            with patch.dict(os.environ,{"LOLO_HOMEWORK_CHILD_ASSIGNMENTS":"true"}):
+                self.assertEqual(preview.dispatch(store,{"action":"assignments"},"token"),{"assignments":[],"testOnly":True,"allocatedMode":True})
+                with patch("homework_assignments.list_assignments",return_value=[{"id":"synthetic-x","closed":False}]) as allocated:
+                    result=preview.dispatch(store,{"action":"childAssignments","childId":"id"},"token")
+                    self.assertTrue(result["allocatedMode"])
+                    self.assertEqual(result["assignments"][0]["id"],"synthetic-x")
+                    allocated.assert_called_once_with(store,"token","id")
             db.execute.return_value.fetchone.return_value=("real@example.com",)
             with self.assertRaises(FamilyError):preview.dispatch(store,{"action":"children"},"token")
 

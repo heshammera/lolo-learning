@@ -23,6 +23,7 @@ SHAPES={
     "children":{"action"},
     "submit":{"action","childId","assignmentId","confirmed"},
     "assignments":{"action"},
+    "childAssignments":{"action","childId"},
     "list":{"action","childId"},
     "feedback":{"action","childId","submissionId"},
     "delete":{"action","childId","submissionId"},
@@ -57,7 +58,13 @@ def dispatch(store,body,token):
         row=db.execute("SELECT email FROM lolo_parents WHERE id=%s",(parent,)).fetchone()
         if not row or not SYNTHETIC_EMAIL.fullmatch(row[0]):
             raise FamilyError(403,"Synthetic test account required.")
+    if action=="childAssignments":
+        from homework_assignments import enabled, list_assignments
+        if not enabled():return {"assignments":[],"testOnly":True,"allocatedMode":False}
+        return {"assignments":list_assignments(store,token,body["childId"]),"testOnly":True,"allocatedMode":True}
     if action=="assignments":
+        from homework_assignments import enabled
+        if enabled():return {"assignments":[],"testOnly":True,"allocatedMode":True}
         with store.connect() as db:
             store.authenticated_parent(db,token)
             rows=db.execute("SELECT id FROM lolo_homework_assignments WHERE active=true AND left(id,10)='synthetic-' ORDER BY id LIMIT 100").fetchall()
@@ -216,7 +223,7 @@ if __name__=="__main__":
     if not dsn or dsn==os.environ.get("LOLO_DATABASE_URL") or dsn==os.environ.get("LOLO_ADMIN_DATABASE_URL"):
         raise SystemExit("Dedicated disposable homework staging database required.")
     require_staging()
-    store=FamilyStore(dsn)
+    store=FamilyStore(dsn,synthetic_only=True)
     admin=None
     admin_dsn=os.environ.get("LOLO_HOMEWORK_STAGING_ADMIN_DATABASE_URL")
     if admin_dsn:

@@ -123,3 +123,30 @@ class HomeworkDatabaseTests(unittest.TestCase):
             revoke_for_staging(self.store,self.child,self.assignment,teacher)
             with self.assertRaises(FamilyError):
                 read_for_review(self.store,admin,"teacher",second)
+
+    def test_child_allocation_deadline_and_isolation(self):
+        from datetime import datetime,timezone,timedelta
+        from pathlib import Path
+        from homework_assignments import allocate,list_assignments
+        self.assertEqual(self.store.dsn,"postgresql://lolo_test:disposable-ci-only@127.0.0.1:5432/lolo_test")
+        with self.store.connect() as db:
+            db.execute((Path(__file__).resolve().parents[1]/"database/homework-staging/001_child_assignments.sql").read_text())
+        other=self.store.create_child(self.a,"Synthetic sibling","7-9")["id"]
+        with patch.dict(os.environ,{"LOLO_HOMEWORK_STORAGE_STAGING":"true","LOLO_HOMEWORK_CHILD_ASSIGNMENTS":"true"}):
+            due=datetime.now(timezone.utc)+timedelta(days=2)
+            with self.assertRaises(FamilyError):submit(self.store,self.a,self.child,self.assignment,image_bytes(),True)
+            with self.assertRaises(FamilyError):allocate(self.store,self.child,self.assignment,"Title","Instructions",datetime.now(timezone.utc)-timedelta(days=1))
+            allocate(self.store,self.child,self.assignment,"Counting practice","Count the objects",due)
+            self.assertEqual(list_assignments(self.store,self.a,self.child)[0]["title"],"Counting practice")
+            self.assertFalse(list_assignments(self.store,self.a,self.child)[0]["closed"])
+            self.assertEqual(list_assignments(self.store,self.a,other),[])
+            with self.assertRaises(FamilyError):list_assignments(self.store,self.b,self.child)
+            with self.assertRaises(FamilyError):submit(self.store,self.a,other,self.assignment,image_bytes(),True)
+            with self.assertRaises(FamilyError):allocate(self.store,self.child,self.assignment,"Changed","Instructions",due)
+            self.assertEqual(submit(self.store,self.a,self.child,self.assignment,image_bytes(),True)["status"],"submitted")
+            with self.store.connect() as db:
+                db.execute("UPDATE lolo_homework_child_assignments SET assigned_at=clock_timestamp()-interval '2 days',due_at=clock_timestamp()-interval '1 day' WHERE child_id=%s",(self.child,))
+            self.assertTrue(list_assignments(self.store,self.a,self.child)[0]["closed"])
+            with self.assertRaises(FamilyError) as e:submit(self.store,self.a,self.child,self.assignment,image_bytes(),True)
+            self.assertEqual(e.exception.status,409)
+            self.assertEqual(len(list_owned(self.store,self.a,self.child)),1)

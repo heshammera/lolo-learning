@@ -64,6 +64,9 @@ def submit(store, token, child_id, assignment_id, raw, confirmed):
         # Assignment is operator-created, not a client-generated filename or URL.
         if not db.execute("SELECT id FROM lolo_homework_assignments WHERE id=%s AND active=true",(assignment_id,)).fetchone():
             raise FamilyError(404,"Assignment not found.")
+        if os.environ.get("LOLO_HOMEWORK_CHILD_ASSIGNMENTS")=="true":
+            from homework_assignments import require_allocated
+            require_allocated(db,child,assignment_id)
         db.execute("DELETE FROM lolo_homework_submissions WHERE child_id=%s AND expires_at<=CURRENT_TIMESTAMP",(child,))
         count=db.execute("SELECT count(*) FROM lolo_homework_submissions WHERE child_id=%s",(child,)).fetchone()[0]
         if count>=MAX_PER_CHILD:
