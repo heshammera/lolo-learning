@@ -28,14 +28,14 @@ def extract(kind, raw, start=1):
     total = 0
     pages = None
     next_page = None
-    def add(ref, role, text):
+    def add(ref, role, text, flags=(), **metadata):
         nonlocal total
         if not isinstance(text, str):
             raise SourceError("INVALID_TEXT")
         text = text.replace("\x00", "")
         if len(blocks) >= MAX_BLOCKS or total + len(text) > MAX_TEXT:
             raise SourceError("CONTENT_LIMIT")
-        blocks.append({"ref": ref, "kind": role, "text": text})
+        blocks.append({"ref": ref, "kind": role, "text": text, "flags": list(flags), **metadata})
         total += len(text)
     if kind == "pdf":
         from pypdf import PdfReader
@@ -58,9 +58,14 @@ def extract(kind, raw, start=1):
             if contents is not None and len(contents.get_data()) > 4 * 1024 * 1024:
                 raise SourceError("CONTENT_LIMIT")
             text = page.extract_text() or ""
-            add("page:"+str(index), "page", text)
+            flags = []
             if len(text.strip()) < 20:
+                flags.append("POSSIBLE_SCAN_OR_LOW_TEXT")
                 warnings.add("POSSIBLE_SCAN_OR_LOW_TEXT")
+            if "\ufffd" in text:
+                flags.append("REPLACEMENT_CHARACTER")
+                warnings.add("REPLACEMENT_CHARACTER")
+            add("page:"+str(index), "page", text, flags)
         if not any(b["text"].strip() for b in blocks):
             warnings.add("NO_EXTRACTABLE_TEXT")
     else:
@@ -84,13 +89,25 @@ def extract(kind, raw, start=1):
             ref = "block:"+str(index)
             if isinstance(part, Paragraph):
                 style = part.style.name if part.style else ""
-                add(ref, "heading" if style.startswith("Heading") or style == "Title" else "paragraph", part.text)
+                is_heading = style.startswith("Heading") or style == "Title"
+                flags = []
+                if any(node.tag == "{http://schemas.openxmlformats.org/officeDocument/2006/math}oMath" for node in part._element.iter()):
+                    flags.append("MATH_REVIEW"); warnings.add("MATH_REVIEW")
+                if any(node.tag == "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}drawing" for node in part._element.iter()):
+                    flags.append("IMAGES_NOT_EXTRACTED"); warnings.add("IMAGES_NOT_EXTRACTED")
+                add(ref, "heading" if is_heading else "paragraph", part.text, flags, **({"style": style} if is_heading else {}))
             elif isinstance(part, Table):
                 warnings.add("TABLE_LAYOUT_REVIEW")
                 for row_index, row in enumerate(part.rows, 1):
+                    if len(row.cells) > 64:
+                        raise SourceError("CONTENT_LIMIT")
+                    flags = ["TABLE_LAYOUT_REVIEW"]
                     if any(cell.tables for cell in row.cells):
-                        warnings.add("NESTED_TABLE_NOT_EXTRACTED")
-                    add(ref+"/row:"+str(row_index), "table-row", " | ".join(cell.text for cell in row.cells))
+                        flags.append("NESTED_TABLE_NOT_EXTRACTED"); warnings.add("NESTED_TABLE_NOT_EXTRACTED")
+                    if any(node.tag == "{http://schemas.openxmlformats.org/officeDocument/2006/math}oMath" for node in row._element.iter()):
+                        flags.append("MATH_REVIEW"); warnings.add("MATH_REVIEW")
+                    cells = [cell.text.replace("\\x00", "") for cell in row.cells]
+                    add(ref+"/row:"+str(row_index), "table-row", " | ".join(cells), flags, cells=cells)
         if not any(b["text"].strip() for b in blocks):
             warnings.add("NO_EXTRACTABLE_TEXT")
     return {"format": kind, "sha256": hashlib.sha256(raw).hexdigest(),
