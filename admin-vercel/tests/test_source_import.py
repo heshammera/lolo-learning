@@ -43,6 +43,19 @@ class SourceImportTests(unittest.TestCase):
         self.assertEqual((a["totalPages"],a["nextPage"],b["nextPage"],c["nextPage"]),(51,26,51,None))
         self.assertEqual((len(a["blocks"]),len(b["blocks"]),len(c["blocks"])),(25,25,1))
         self.assertEqual(c["blocks"][0]["ref"],"page:51")
+    def test_200_page_boundary(self):
+        from pypdf import PdfWriter
+        w=PdfWriter()
+        for _ in range(200):w.add_blank_page(width=200,height=200)
+        f=io.BytesIO();w.write(f)
+        result=extract("pdf",f.getvalue(),176)
+        self.assertEqual(result["totalPages"],200)
+        self.assertEqual(len(result["blocks"]),25)
+        self.assertEqual(result["blocks"][-1]["ref"],"page:200")
+        self.assertIsNone(result["nextPage"])
+        w.add_blank_page(width=200,height=200)
+        f=io.BytesIO();w.write(f)
+        with self.assertRaisesRegex(SourceError,"PAGE_LIMIT"):extract("pdf",f.getvalue())
     def test_invalid_and_expanded_archive(self):
         with self.assertRaises(SourceError):
             inspect_source("pdf","!!!")
