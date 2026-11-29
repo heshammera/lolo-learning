@@ -14,6 +14,7 @@ from pathlib import Path
 
 from admin_identity import AdminStore, FamilyError
 from cms_drafts import Drafts
+from source_import import inspect_source, SourceError
 from content_packages import export_active
 from family_accounts import FamilyStore
 import billing_owner
@@ -268,6 +269,14 @@ class Handler(BaseHTTPRequestHandler):
                 if self.path=="/api/draft/rollback" and set(body)=={"id","target","expectedActive"}:
                     return self.reply(200,self.server.drafts.rollback(self.token(),body["id"],body["target"],body["expectedActive"]))
                 raise FamilyError(400,"Invalid fields.")
+            if self.path=="/api/draft/source":
+                self.server.store.inspect(self.token(),"curriculum:edit")
+                body=self.json_body(720000)
+                if set(body)!={"kind","data"}:raise FamilyError(400,"Invalid fields.")
+                try:result=inspect_source(body["kind"],body["data"])
+                except SourceError:raise FamilyError(422,"Source extraction failed.") from None
+                self.server.store.inspect(self.token(),"curriculum:edit")
+                return self.reply(200,result)
             if self.path in ("/api/draft/read","/api/draft/check","/api/draft/save"):
                 body=self.json_body(262144)
                 if self.path=="/api/draft/read" and set(body)=={"id"}:

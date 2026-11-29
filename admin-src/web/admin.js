@@ -1,7 +1,7 @@
 'use strict';
 const $=id=>document.getElementById(id);
 const hosted=document.body.dataset.hosted==='true';
-let draftRows=[],importCandidate=null;
+let draftRows=[],importCandidate=null,sourceBusy=false,sourceEpoch=0;
 const MAX_IMPORT_BYTES=180*1024;
 let entries=[],identity=null,generation=0,draftId=null,draftRevision=0,draftBusy=false,draftBaseline='',draftState='draft',editorReady=false;
 async function api(path,body){
@@ -52,7 +52,7 @@ async function loadEngine(){
   await new Promise((resolve,reject)=>{const script=document.createElement('script');script.src='/activity-engine.js';script.onload=resolve;script.onerror=reject;document.head.append(script);});
 }
 function clearDrafts(){
-  resetImport();$('draftImport').hidden=true;
+  resetImport();$('draftImport').hidden=true;clearSource();$('sourceImport').hidden=true;
   editorReady=false;draftRows=[];$('cmsOverview').hidden=true;$('draftSearch').value='';$('draftFilter').value='';$('draftCount').textContent='';for(const id of ['cmsCount','cmsReviewCount','cmsPublishedCount'])$(id).textContent='—';
   draftId=null;draftRevision=0;$('drafts').hidden=true;$('draftNav').hidden=true;$('draftEditor').hidden=true;
   $('draftList').replaceChildren();$('draftJson').value='';draftBaseline='';draftState='draft';$('workflowActions').replaceChildren();$('releaseHistory').replaceChildren();$('workflowState').textContent='';$('visualEditor').replaceChildren();$('draftPreview').hidden=true;$('draftSample').replaceChildren();$('draftStatus').textContent='';
@@ -197,6 +197,44 @@ async function draftAction(save){
   }finally{draftBusy=false;$('visualEditor').disabled=false;buttons.forEach(b=>b.disabled=false);}
 }
 $('checkDraft').onclick=()=>draftAction(false);$('saveDraft').onclick=()=>draftAction(true);
+function clearSource(){
+  sourceEpoch++;$('sourceFile').value='';$('sourceStatus').textContent='';$('sourceBlocks').replaceChildren();
+}
+$('sourceClear').onclick=clearSource;
+$('sourceFile').onchange=()=>{sourceEpoch++;$('sourceStatus').textContent='';$('sourceBlocks').replaceChildren();};
+const sourceWarnings={
+  PDF_LAYOUT_REVIEW:'راجع ترتيب النص العربي والأعمدة والجداول والمعادلات والصور مع صفحات PDF الأصلية.',
+  POSSIBLE_SCAN_OR_LOW_TEXT:'بعض الصفحات قليلة النص أو مصورة؛ يلزم فحصها بصريًا أو OCR.',
+  NO_EXTRACTABLE_TEXT:'لم يتم العثور على نص قابل للاستخراج.',
+  WORD_LAYOUT_REVIEW:'راجع الترقيم والهوامش والرؤوس والحواشي والمعادلات والتعديلات المتعقبة مع الأصل.',
+  IMAGES_NOT_EXTRACTED:'الصور ليست ضمن النص المستخرج.',
+  TABLE_LAYOUT_REVIEW:'تم عرض صفوف الجداول كنص؛ راجع الخلايا المدمجة وترتيبها.',
+  NESTED_TABLE_NOT_EXTRACTED:'هناك جداول متداخلة تحتاج مراجعة مستقلة.'
+};
+$('sourceInspect').onclick=async()=>{
+  if(!canImport()||sourceBusy)return;
+  const file=$('sourceFile').files[0],kind=file?.name.toLowerCase().split('.').pop();
+  const status=$('sourceStatus'),box=$('sourceBlocks');
+  box.replaceChildren();
+  if(!file||!['pdf','docx'].includes(kind)||file.size<1||file.size>512*1024){status.textContent='اختر PDF أو DOCX بحجم لا يتجاوز 512 كيلوبايت.';return;}
+  const g=generation,epoch=++sourceEpoch;sourceBusy=true;$('sourceInspect').disabled=true;status.textContent='جارٍ استخراج المصدر…';
+  try{
+    const bytes=new Uint8Array(await file.arrayBuffer());let binary='';
+    for(let i=0;i<bytes.length;i+=8192)binary+=String.fromCharCode(...bytes.subarray(i,i+8192));
+    if(g!==generation||epoch!==sourceEpoch)return;
+    const result=await api('/api/draft/source',{kind,data:btoa(binary)});
+    if(g!==generation||epoch!==sourceEpoch)return;
+    status.textContent='تمت معاينة '+result.blocks.length+' جزء من المصدر. يجب مراجعة الأصل؛ لم يتم حفظ أي منهج.\n'+result.warnings.map(w=>sourceWarnings[w]||w).join('\n');
+    for(const b of result.blocks){
+      const block=document.createElement('details'),label=document.createElement('summary'),body=document.createElement('pre');
+      label.textContent=b.ref+' · '+({page:'صفحة',heading:'عنوان',paragraph:'فقرة','table-row':'صف جدول'}[b.kind]||'نص');
+      body.textContent=b.text||'لا يوجد نص قابل للاستخراج في هذا الجزء.';body.dir='auto';
+      block.append(label,body);box.append(block);
+    }
+  }catch(e){
+    if(g===generation&&epoch===sourceEpoch)status.textContent=e.status===401||e.status===403?'انتهت الجلسة أو لا توجد صلاحية.':'تعذر استخراج المصدر؛ راجع نوع الملف وحجمه وعدد صفحاته، أو استخدم نسخة نصية غير مشفرة.';
+  }finally{sourceBusy=false;$('sourceInspect').disabled=false;}
+};
 function canImport(){return editorReady&&!!identity?.permissions.includes('curriculum:edit')&&!draftBusy;}
 function resetImport(){
   importCandidate=null;$('importFile').value='';$('importApply').disabled=true;$('importStatus').textContent='';
@@ -357,7 +395,7 @@ $('familyPilotEmail').oninput=()=>{familyPreview=null;$('familyPilotResult').tex
 $('familyPilotLookup').onclick=()=>familyTask(async g=>{const email=$('familyPilotEmail').value.trim();familyPreview=null;$('familyPilotResult').textContent='';const r=await api('/api/family-pilot/lookup',{email});if(g===generation&&email===$('familyPilotEmail').value.trim()){showFamilyPilot(email,r);$('familyPilotStatus').textContent='تم تحميل الحالة التجريبية.';}});
 $('familyPilotChange').onclick=()=>familyTask(async g=>{const p=familyPreview;if(!p||p.email!==$('familyPilotEmail').value.trim()||!confirm('تأكيد تغيير حالة الحساب التجريبي؟'))return;const r=await api('/api/family-pilot/state',{email:p.email,expectedDisabled:p.disabled,disabled:!p.disabled});if(g===generation&&p.email===$('familyPilotEmail').value.trim()){showFamilyPilot(p.email,r);$('familyPilotStatus').textContent='تم حفظ الحالة.';}});
 async function refresh(){
-  const g=++generation;resetImport();editorReady=false;$('draftImport').hidden=true;$('draftEditor').hidden=true;$('newDraft').disabled=true;
+  const g=++generation;resetImport();clearSource();editorReady=false;$('draftImport').hidden=true;$('sourceImport').hidden=true;$('draftEditor').hidden=true;$('newDraft').disabled=true;
   try{
     const current=await api('/api/session');if(g!==generation)return;
     $('preview').hidden=true;$('sample').replaceChildren();
@@ -367,7 +405,7 @@ async function refresh(){
     clearBilling();$('billingPanel').hidden=hosted||!current.permissions.includes('billing:manage');$('billingNav').hidden=$('billingPanel').hidden;
   $('remoteConfigPanel').hidden=hosted||!identity?.permissions.includes('settings:manage');
     const canRead=current.permissions.includes('curriculum:read'),canEdit=current.permissions.includes('curriculum:edit');
-    $('draftImport').hidden=!(canRead&&canEdit);
+    $('draftImport').hidden=!(canRead&&canEdit);$('sourceImport').hidden=!(canRead&&canEdit);
     $('drafts').hidden=!canRead;$('draftNav').hidden=!canRead;$('draftEditor').hidden=true;$('draftJson').readOnly=!canEdit;$('newDraft').hidden=!canEdit;$('checkDraft').hidden=!canEdit;$('saveDraft').hidden=!canEdit;
     if(!canRead)clearDrafts();
     else{if(!canEdit){$('draftJson').value='';draftBaseline='';draftId=null;draftRevision=0;renderEditor();}else if(!$('draftJson').value)setDraft(null);await loadDrafts();if(g!==generation)return;}
