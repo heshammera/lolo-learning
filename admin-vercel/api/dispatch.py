@@ -53,13 +53,19 @@ def checked_store(store):
     return store
 
 def route_value(path):
+    # Vercel preserves the public path and injects rewrite metadata.
     parts=urlsplit(path)
-    if parts.path=="/api/dispatch":
-        q=parse_qs(parts.query,keep_blank_values=True)
-        if set(q)!={"route"} or len(q["route"])!=1:return ""
-        value=q["route"][0]
-        return "/activity-engine.js" if value=="activity-engine.js" else "/api/"+value
-    return parts.path if not parts.query else ""
+    if parts.scheme or parts.netloc or parts.fragment:return ""
+    if not parts.query:
+        return parts.path if parts.path!="/api/dispatch" else ""
+    q=parse_qs(parts.query,keep_blank_values=True)
+    if set(q) not in ({"route"},{"route","path"}) or any(len(v)!=1 for v in q.values()):return ""
+    value=q["route"][0]
+    if not value or q.get("path",[value])[0]!=value:return ""
+    target="/activity-engine.js" if value=="activity-engine.js" else "/api/"+value
+    if target not in POST_FIELDS and target not in GET_PATHS and not target.startswith(DISABLED_PREFIX) and target!="/api/draft/export":return ""
+    if parts.path not in ("/api/dispatch",target):return ""
+    return target
 
 def cookie(token,age):
     return f"{COOKIE}={token}; Secure; HttpOnly; SameSite=Strict; Path=/; Max-Age={age}"
