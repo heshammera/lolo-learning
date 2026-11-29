@@ -43,18 +43,36 @@ $('openQuiz').onclick=()=>run(async()=>{
  if(value.closed){$('quizResult').textContent='انتهى موعد التسليم.';$('quizSubmit').hidden=true;return;}
  const items=value.items;if(!Array.isArray(items)||!items.length||items.length>10)throw Error('واجب غير صالح.');
  const controls=[];
+ const select=options=>{const el=document.createElement('select');el.required=true;el.append(new Option('اختاري الإجابة',''));for(const o of options)el.append(new Option(o.label,o.id));return el;};
+ const readInput=el=>{if(!el.value.trim()||!el.checkValidity())throw Error('أجيبي على جميع الأسئلة.');return el.value;};
  for(const q of items){
-  const label=document.createElement('label');label.textContent=q.prompt;
-  let input=document.createElement(q.type==='numeric'?'input':'select');input.required=true;
-  if(q.type==='numeric'){input.type='number';input.min='-1000000';input.max='1000000';input.step='1';}
-  else{input.append(new Option('اختاري الإجابة',''));for(const o of q.type==='true-false'?[{id:'true',label:'صح'},{id:'false',label:'خطأ'}]:q.config.options)input.append(new Option(o.label,o.id));}
-  label.append(input);$('quizQuestions').append(label);controls.push([q,input]);
+  const section=document.createElement('fieldset'),heading=document.createElement('legend');heading.textContent=q.prompt;section.append(heading);
+  const c=q.config;let read;
+  if(q.type==='numeric'||q.type==='fill-blank'){
+   const input=document.createElement('input');input.required=true;input.setAttribute('aria-label',q.prompt);
+   if(q.type==='numeric'){input.type='number';input.min='-1000000';input.max='1000000';input.step='1';}
+   else input.maxLength=200;
+   section.append(input);read=()=>q.type==='numeric'?Number(readInput(input)):readInput(input);
+  }else if(q.type==='choice'||q.type==='true-false'){
+   const input=select(q.type==='true-false'?[{id:'true',label:'صح'},{id:'false',label:'خطأ'}]:c.options);
+   input.setAttribute('aria-label',q.prompt);section.append(input);read=()=>q.type==='true-false'?readInput(input)==='true':readInput(input);
+  }else if(q.type==='multi-choice'){
+   const choices=c.options.map(o=>{const label=document.createElement('label'),input=document.createElement('input');input.type='checkbox';label.append(input,document.createTextNode(o.label));section.append(label);return [o.id,input];});
+   read=()=>{const selected=choices.filter(x=>x[1].checked).map(x=>x[0]);if(!selected.length)throw Error('اختاري إجابة واحدة على الأقل.');return selected;};
+  }else if(q.type==='sequence'){
+   const inputs=c.items.map((_,i)=>{const label=document.createElement('label');label.textContent='الترتيب '+(i+1);const input=select(c.items);label.append(input);section.append(label);return input;});
+   read=()=>{const values=inputs.map(readInput);if(new Set(values).size!==values.length)throw Error('استخدمي كل عنصر مرة واحدة.');return values;};
+  }else if(q.type==='match'||q.type==='classify'){
+   const pairs=(q.type==='match'?c.left:c.items).map(o=>{const label=document.createElement('label');label.textContent=o.label;const input=select(q.type==='match'?c.right:c.groups);label.append(input);section.append(label);return [o.id,input];});
+   read=()=>{const values=Object.fromEntries(pairs.map(([id,input])=>[id,readInput(input)]));if(q.type==='match'&&new Set(Object.values(values)).size!==pairs.length)throw Error('استخدمي كل اختيار مرة واحدة.');return values;};
+  }else throw Error('نوع سؤال غير مدعوم.');
+  $('quizQuestions').append(section);controls.push([q,read]);
  }
  $('quizSubmit').hidden=false;
  $('quizSubmit').onclick=()=>run(async()=>{
   if(childId!==$('child').value||assignmentId!==$('assignment').value||$('quizPanel').hidden)return;
   const answers=Object.create(null);
-  for(const [q,input] of controls){if(!input.value||!input.checkValidity())throw Error('أجيبي على جميع الأسئلة.');answers[q.id]=q.type==='numeric'?Number(input.value):q.type==='true-false'?input.value==='true':input.value;}
+  for(const [q,read] of controls)answers[q.id]=read();
   if(!confirm('تسليم الإجابات للتصحيح؟ لا يمكن تغييرها بعد التسليم.'))return;
   const result=await call({action:'submitQuiz',childId,assignmentId,answers,confirmed:true});
   if(childId!==$('child').value||assignmentId!==$('assignment').value)return;
