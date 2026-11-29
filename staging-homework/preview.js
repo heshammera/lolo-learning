@@ -16,14 +16,15 @@ function renderAssignments(items){
  showAssignment();
 }
 function clearNotices(){$('noticeList').replaceChildren();$('noticePanel').hidden=true;for(const key of ['Assigned','Deadline','Result'])$('notice'+key).checked=false;}
-function clear(){clearNotices();legacyAssignments=[];allocatedMode=false;assignments=[];$('assignmentDetail').textContent='';generation++;controller?.abort();controller=null;busy=false;token='';clearImage();$('password').value='';$('assignment').replaceChildren();$('child').replaceChildren();$('submissions').replaceChildren();$('account').hidden=true;$('login').hidden=false;}
+function clearReports(){$('homeworkReportResults').replaceChildren();}
+function clear(){clearReports();clearNotices();legacyAssignments=[];allocatedMode=false;assignments=[];$('assignmentDetail').textContent='';generation++;controller?.abort();controller=null;busy=false;token='';clearImage();$('password').value='';$('assignment').replaceChildren();$('child').replaceChildren();$('submissions').replaceChildren();$('account').hidden=true;$('login').hidden=false;}
 function message(text){status.textContent=text;}
 async function call(body){const g=generation;controller=new AbortController();const headers={'Content-Type':'application/json'};if(token)headers.Authorization='Bearer '+token;
  const res=await fetch('/api',{method:'POST',headers,body:JSON.stringify(body),signal:controller.signal,cache:'no-store',credentials:'omit'});
  if(g!==generation)throw Error('انتهت الجلسة.');if(res.status===401){clear();throw Error('سجل الدخول مرة أخرى.');}
  if(!res.ok)throw Error('تعذر تنفيذ الطلب ('+res.status+').');const data=await res.json();if(g!==generation)throw Error('انتهت الجلسة.');return data;}
 async function run(fn){if(busy)return;const g=generation;busy=true;document.querySelectorAll('button').forEach(b=>b.disabled=true);try{await fn();}catch(e){if(g===generation)message(e.message);}finally{if(g===generation){busy=false;controller=null;}document.querySelectorAll('button').forEach(b=>b.disabled=false);}}
-async function refresh(){const childId=$('child').value;$('submissions').replaceChildren();renderAssignments([]);if(!childId)return;
+async function refresh(){clearReports();const childId=$('child').value;$('submissions').replaceChildren();renderAssignments([]);if(!childId)return;
  if(allocatedMode){const assigned=await call({action:'childAssignments',childId});if(childId!==$('child').value)return;if(assigned.testOnly!==true||assigned.allocatedMode!==true)throw Error('إعداد تخصيص الواجبات غير متاح.');renderAssignments(assigned.assignments);}
  else renderAssignments(legacyAssignments);
  const result=await call({action:'list',childId});if(childId!==$('child').value)return;
@@ -78,7 +79,7 @@ $('openQuiz').onclick=()=>run(async()=>{
   const result=await call({action:'submitQuiz',childId,assignmentId,answers,confirmed:true});
   if(childId!==$('child').value||assignmentId!==$('assignment').value)return;
   if(result.testOnly!==true||!result.result)throw Error('نتيجة غير صالحة.');
-  $('quizQuestions').replaceChildren();$('quizSubmit').hidden=true;$('quizResult').textContent='النتيجة: '+result.result.correct+' / '+result.result.total+' — تدريب تجريبي مستقل.';
+  clearReports();$('quizQuestions').replaceChildren();$('quizSubmit').hidden=true;$('quizResult').textContent='النتيجة: '+result.result.correct+' / '+result.result.total+' — تدريب تجريبي مستقل.';
  });
 });
 async function refreshNotices(){
@@ -95,6 +96,27 @@ async function refreshNotices(){
  if(!data.notices.length)$('noticeList').textContent='لا توجد إشعارات حسب الإعدادات الحالية.';
  $('noticePanel').hidden=false;
 }
+async function refreshReport(){
+ const childId=$('child').value,days=Number($('homeworkReportPeriod').value);clearReports();
+ if(!childId||!allocatedMode)return;
+ const r=await call({action:'homeworkReport',childId,days});
+ if(childId!==$('child').value||days!==Number($('homeworkReportPeriod').value))return;
+ if(r.testOnly!==true||r.days!==days||!Array.isArray(r.assignments)||r.assignments.length>100||!r.counts||!r.quiz||!r.photo)throw Error('تقرير غير صالح.');
+ const root=$('homeworkReportResults'),labels={graded:'تم التصحيح الآلي',reviewed:'تمت مراجعة المعلم',pendingReview:'بانتظار المراجعة',revision:'مطلوب إعادة التسليم',openNoRecord:'مفتوح دون تسليم محفوظ',closedNoRecord:'انتهى الموعد دون تسليم محفوظ'};
+ const add=(parent,text)=>{const p=document.createElement('p');p.textContent=text;parent.append(p);};
+ add(root,'الواجبات المعيّنة خلال الفترة: '+r.assigned);
+ for(const [k,label] of Object.entries(labels))add(root,label+': '+r.counts[k]);
+ add(root,'الواجبات التفاعلية: '+(r.quiz.percent===null?'لا توجد درجات محفوظة':r.quiz.correct+'/'+r.quiz.total+' ('+r.quiz.percent+'%)'));
+ add(root,'مراجعة الصور: '+(r.photo.average===null?'لا توجد درجات محفوظة':r.photo.average+'/100 من '+r.photo.reviewedWithScore+' واجب'));
+ for(const item of r.assignments){
+  const row=document.createElement('article'),title=document.createElement('strong');title.textContent=item.title;row.append(title);
+  add(row,labels[item.status]+' · '+new Date(item.dueAt).toLocaleString('ar-EG'));
+  if(item.result)add(row,item.kind==='quiz'?item.result.correct+'/'+item.result.total:item.result.score+'/100');
+  root.append(row);
+ }
+}
+$('homeworkReportOpen').onclick=()=>run(refreshReport);
+$('homeworkReportPeriod').onchange=()=>{clearReports();if(!busy)run(refreshReport);};
 $('noticeOpen').onclick=()=>run(refreshNotices);
 $('noticeSave').onclick=()=>run(async()=>{
  const childId=$('child').value;if(!childId||$('noticePanel').hidden)return;
@@ -104,5 +126,5 @@ $('noticeSave').onclick=()=>run(async()=>{
  if(childId!==$('child').value)return;
  await refreshNotices();message('تم حفظ تفضيلات الإشعارات لهذا الملف.');
 });
-$('assignment').onchange=()=>{clearImage();showAssignment();};$('refresh').onclick=()=>run(refresh);$('child').onchange=()=>{clearNotices();clearImage();renderAssignments([]);$('submissions').replaceChildren();if(!busy)run(refresh);};$('logout').onclick=()=>run(async()=>{try{await call({action:'logout'});}finally{clear();message('تم تسجيل الخروج.');}});window.addEventListener('pagehide',clear);document.addEventListener('visibilitychange',()=>{if(document.hidden)clear();});
+$('assignment').onchange=()=>{clearImage();showAssignment();};$('refresh').onclick=()=>run(refresh);$('child').onchange=()=>{clearReports();clearNotices();clearImage();renderAssignments([]);$('submissions').replaceChildren();if(!busy)run(refresh);};$('logout').onclick=()=>run(async()=>{try{await call({action:'logout'});}finally{clear();message('تم تسجيل الخروج.');}});window.addEventListener('pagehide',clear);document.addEventListener('visibilitychange',()=>{if(document.hidden)clear();});
 })();
