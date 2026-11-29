@@ -1,5 +1,6 @@
 """Dedicated Vercel admin API. Disabled until independently configured and approved."""
 import json
+import logging
 import os
 import re
 import sys
@@ -25,6 +26,33 @@ POST_FIELDS={
 GET_PATHS={"/api/session","/api/library","/api/drafts","/activity-engine.js"}
 DISABLED_PREFIX=("/api/family-pilot/","/api/billing/","/api/settings/")
 OTHER_DSNS=("LOLO_DATABASE_URL","LOLO_FAMILY_PILOT_DATABASE_URL","LOLO_BUDGET_DATABASE_URL","LOLO_BILLING_STAGING_DATABASE_URL","LOLO_HOMEWORK_STAGING_DATABASE_URL","DATABASE_URL","POSTGRES_URL")
+
+# Never emit exception messages, request payloads, credentials, DSNs or cookies.
+# Classify only operational failures in private Vercel runtime logs.
+LOG=logging.getLogger("lolo.admin")
+def report_failure(stage,exc):
+    status=getattr(exc,"status",503)
+    if status<500:return
+    message=str(exc).lower()
+    known={
+        "admin activation pending.":"activation",
+        "origin configuration required.":"origin",
+        "independent administration database required.":"database_configuration",
+        "verified database tls required.":"tls_policy",
+        "mixed database rejected.":"mixed_database",
+        "owner enrollment pending.":"owner_missing",
+    }
+    reason=known.get(message,"other")
+    if reason=="other":
+        if "certificate" in message or "sslrootcert" in message:reason="certificate"
+        elif "timeout" in message or "timed out" in message:reason="timeout"
+        elif "password authentication failed" in message:reason="database_auth"
+        elif "could not translate host" in message or "name or service not known" in message:reason="dns"
+        elif "invalid connection option" in message or "invalid dsn" in message:reason="dsn"
+        elif "fernet" in message or type(exc).__name__=="InvalidToken":reason="encryption_key"
+    state=getattr(exc,"sqlstate",None)
+    if not isinstance(state,str) or not re.fullmatch(r"[A-Z0-9]{5}",state):state="-"
+    LOG.warning("ADMIN_DIAGNOSTIC stage=%s reason=%s type=%s sqlstate=%s",stage,reason,type(exc).__name__,state)
 
 def config(env):
     if env.get("VERCEL_ENV")!="production" or env.get("LOLO_ADMIN_SERVERLESS_ENABLED")!="true":
@@ -99,21 +127,28 @@ class handler(BaseHTTPRequestHandler):
     def do_GET(self):self.dispatch(False)
     def do_POST(self):self.dispatch(True)
     def dispatch(self,post):
+        stage="route"
         try:
             path=route_value(self.path)
             if path.startswith(DISABLED_PREFIX) or path=="/api/draft/export":
                 raise FamilyError(503,"Pilot-only feature is not connected to hosted admin.")
             if path not in (POST_FIELDS if post else GET_PATHS):raise FamilyError(404,"Unknown endpoint.")
+            stage="configuration"
             origin,store=config(os.environ)
+            stage="request_validation"
             if self.headers.get_all("Host")!=[origin.removeprefix("https://")]:raise FamilyError(403,"Invalid host.")
             if post and (self.headers.get_all("Origin")!=[origin] or self.headers.get("Sec-Fetch-Site","same-origin")!="same-origin"):raise FamilyError(403,"Invalid origin.")
             if post:
                 body=self.body(262144 if path.startswith("/api/draft/") else 4096)
                 if set(body)!=POST_FIELDS[path]:raise FamilyError(400,"Invalid fields.")
+            stage="database_preflight"
             store=checked_store(store)
+            stage="endpoint"
             token=self.token();drafts=Drafts(store)
             if path=="/api/login":
+                stage="login_admission"
                 if not store.admit_proxy_login():raise FamilyError(429,"Too many requests.")
+                stage="authentication"
                 result=store.login(body["email"],body["password"],body["code"])
                 session=cookie(result.pop("token"),1800)
                 return self.reply(200,result,session=session)
@@ -138,5 +173,9 @@ class handler(BaseHTTPRequestHandler):
             if path=="/api/draft/history":return self.reply(200,drafts.history(token,body["id"]))
             if path=="/api/draft/rollback":return self.reply(200,drafts.rollback(token,body["id"],body["target"],body["expectedActive"]))
             raise FamilyError(404,"Unknown endpoint.")
-        except FamilyError as exc:self.reply(exc.status,{"error":"خدمة الإدارة غير متاحة أو الطلب غير مسموح."})
-        except Exception:self.reply(503,{"error":"خدمة الإدارة غير متاحة حاليًا."})
+        except FamilyError as exc:
+            report_failure(stage,exc)
+            self.reply(exc.status,{"error":"خدمة الإدارة غير متاحة أو الطلب غير مسموح."})
+        except Exception as exc:
+            report_failure(stage,exc)
+            self.reply(503,{"error":"خدمة الإدارة غير متاحة حاليًا."})
