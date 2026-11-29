@@ -80,6 +80,38 @@ class DraftTests(unittest.TestCase):
         with self.store.connect() as db:
             self.assertEqual(db.execute("SELECT count(*) FROM lolo_cms_source_chunks WHERE upload_id=%s",(uid,)).fetchone()[0],0)
 
+    def test_ai_owner_consent_quota_and_no_retry(self):
+        from ai_curriculum import generate,capabilities
+        from unittest.mock import Mock
+        editor,teacher,owner=self.tokens
+        env={"LOLO_ADMIN_AI_ENABLED":"true","LOLO_ADMIN_AI_MODEL":"fixture/model","LOLO_ADMIN_AI_GATEWAY_KEY":"synthetic-test-key"}
+        mock=Mock(return_value='{"fixture":true}')
+        def body():
+            uid=str(uuid.uuid4())
+            return {"requestId":uid,"prompt":"Synthetic "+uid,"consent":True}
+        def denied(fn,status):
+            with self.assertRaises(FamilyError) as err:fn()
+            self.assertEqual(err.exception.status,status)
+        with self.store.connect() as db:
+            db.execute("DELETE FROM lolo_cms_ai_requests")
+        try:
+            self.assertFalse(capabilities(self.store,editor,env)["enabled"])
+            self.assertFalse(capabilities(self.store,owner,{})["enabled"])
+            self.assertTrue(capabilities(self.store,owner,env)["enabled"])
+            denied(lambda:generate(self.store,editor,body(),env,mock),403)
+            denied(lambda:generate(self.store,owner,{**body(),"consent":False},env,mock),400)
+            denied(lambda:generate(self.store,owner,body(),{},mock),503)
+            mock.assert_not_called()
+            one=body()
+            self.assertEqual(generate(self.store,owner,one,env,mock)["result"],'{"fixture":true}')
+            denied(lambda:generate(self.store,owner,one,env,mock),409)
+            generate(self.store,owner,body(),env,mock)
+            generate(self.store,owner,body(),env,mock)
+            denied(lambda:generate(self.store,owner,body(),env,mock),429)
+            self.assertEqual(mock.call_count,3)
+        finally:
+            with self.store.connect() as db:
+                db.execute("DELETE FROM lolo_cms_ai_requests")
     def test_save_revision_and_permissions(self):
         editor,teacher,_=self.tokens
         content=sample()

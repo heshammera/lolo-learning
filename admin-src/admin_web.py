@@ -15,6 +15,7 @@ from pathlib import Path
 from admin_identity import AdminStore, FamilyError
 from cms_drafts import Drafts
 from source_import import inspect_source, SourceError
+from ai_curriculum import capabilities as ai_capabilities, generate as ai_generate
 from source_uploads import handle as handle_source_upload, FIELDS as SOURCE_FIELDS, capabilities as source_capabilities
 from content_packages import export_active
 from family_accounts import FamilyStore
@@ -183,6 +184,8 @@ class Handler(BaseHTTPRequestHandler):
                 if self.server.billing_store is None:raise FamilyError(503,"Billing disabled.")
                 fn=billing_owner.list_plans if self.path.endswith("/plans") else billing_owner.history
                 return self.reply(200,fn(self.server.billing_store,self.server.store,self.token()))
+            if self.path=="/api/draft/ai/capabilities":
+                return self.reply(200,ai_capabilities(self.server.store,self.token(),os.environ))
             if self.path=="/api/draft/source/capabilities":
                 return self.reply(200,source_capabilities(self.server.store,self.token()))
             if self.path=="/api/session":
@@ -272,6 +275,9 @@ class Handler(BaseHTTPRequestHandler):
                 if self.path=="/api/draft/rollback" and set(body)=={"id","target","expectedActive"}:
                     return self.reply(200,self.server.drafts.rollback(self.token(),body["id"],body["target"],body["expectedActive"]))
                 raise FamilyError(400,"Invalid fields.")
+            if self.path=="/api/draft/ai/generate":
+                self.server.store.inspect(self.token(),"admin:manage")
+                return self.reply(200,ai_generate(self.server.store,self.token(),self.json_body(262144),os.environ))
             if self.path.startswith("/api/draft/source/"):
                 action=self.path.removeprefix("/api/draft/source/")
                 if action not in SOURCE_FIELDS:raise FamilyError(404,"Unknown source action.")
