@@ -1,7 +1,8 @@
 'use strict';
 const $=id=>document.getElementById(id);
 const hosted=document.body.dataset.hosted==='true';
-let draftRows=[];
+let draftRows=[],importCandidate=null;
+const MAX_IMPORT_BYTES=180*1024;
 let entries=[],identity=null,generation=0,draftId=null,draftRevision=0,draftBusy=false,draftBaseline='',draftState='draft',editorReady=false;
 async function api(path,body){
   const options={credentials:'same-origin',cache:'no-store',redirect:'error'};
@@ -51,6 +52,7 @@ async function loadEngine(){
   await new Promise((resolve,reject)=>{const script=document.createElement('script');script.src='/activity-engine.js';script.onload=resolve;script.onerror=reject;document.head.append(script);});
 }
 function clearDrafts(){
+  resetImport();$('draftImport').hidden=true;
   editorReady=false;draftRows=[];$('cmsOverview').hidden=true;$('draftSearch').value='';$('draftFilter').value='';$('draftCount').textContent='';for(const id of ['cmsCount','cmsReviewCount','cmsPublishedCount'])$(id).textContent='—';
   draftId=null;draftRevision=0;$('drafts').hidden=true;$('draftNav').hidden=true;$('draftEditor').hidden=true;
   $('draftList').replaceChildren();$('draftJson').value='';draftBaseline='';draftState='draft';$('workflowActions').replaceChildren();$('releaseHistory').replaceChildren();$('workflowState').textContent='';$('visualEditor').replaceChildren();$('draftPreview').hidden=true;$('draftSample').replaceChildren();$('draftStatus').textContent='';
@@ -141,9 +143,11 @@ function renderEditor(){
   });
 }
 $('closeDraftPreview').onclick=()=>{$('draftPreview').hidden=true;$('draftSample').replaceChildren();};
+function sampleCurriculum(){return {schemaVersion:1,subjectId:'science',gradeId:'grade-1',title:'مسودة علوم',units:[{id:'unit-1',title:'النباتات',lessons:[{id:'lesson-1',title:'احتياجات النبات',goal:'التعرف على احتياجات النبات',activities:[{id:'activity-1',type:'true-false',version:1,prompt:'النبات يحتاج الماء.',config:{answer:true}}]}]}]};}
 function setDraft(data){
+  resetImport();
   draftId=data?.id||null;draftRevision=data?.revision||0;draftState=data?.status||'draft';
-  $('draftJson').value=JSON.stringify(data?.content||{schemaVersion:1,subjectId:'science',gradeId:'grade-1',title:'مسودة علوم',units:[{id:'unit-1',title:'النباتات',lessons:[{id:'lesson-1',title:'احتياجات النبات',goal:'التعرف على احتياجات النبات',activities:[{id:'activity-1',type:'true-false',version:1,prompt:'النبات يحتاج الماء.',config:{answer:true}}]}]}]},null,2);
+  $('draftJson').value=JSON.stringify(data?.content||sampleCurriculum(),null,2);
   draftBaseline=$('draftJson').value;renderEditor();
 }
 function renderDraftList(){
@@ -193,6 +197,55 @@ async function draftAction(save){
   }finally{draftBusy=false;$('visualEditor').disabled=false;buttons.forEach(b=>b.disabled=false);}
 }
 $('checkDraft').onclick=()=>draftAction(false);$('saveDraft').onclick=()=>draftAction(true);
+function canImport(){return editorReady&&!!identity?.permissions.includes('curriculum:edit')&&!draftBusy;}
+function resetImport(){
+  importCandidate=null;$('importFile').value='';$('importApply').disabled=true;$('importStatus').textContent='';
+}
+$('importFile').onchange=()=>{importCandidate=null;$('importApply').disabled=true;$('importStatus').textContent='';};
+$('importTemplate').onclick=()=>{
+  if(!canImport())return;
+  const url=URL.createObjectURL(new Blob([JSON.stringify(sampleCurriculum(),null,2)],{type:'application/json'}));
+  const a=document.createElement('a');a.href=url;a.download='lolo-curriculum-template.json';
+  document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);
+};
+$('importCheck').onclick=async()=>{
+  if(!canImport())return;
+  importCandidate=null;$('importApply').disabled=true;
+  const file=$('importFile').files[0],status=$('importStatus');
+  if(!file||!file.name.toLowerCase().endsWith('.json')||file.size<1||file.size>MAX_IMPORT_BYTES){status.textContent='اختر ملف JSON صالحًا بحجم لا يتجاوز 180 كيلوبايت.';return;}
+  const g=generation;draftBusy=true;
+  const controls=[$('importFile'),$('importCheck'),$('importTemplate'),$('newDraft'),$('checkDraft'),$('saveDraft')];
+  controls.forEach(b=>b.disabled=true);$('visualEditor').disabled=true;
+  status.textContent='جارٍ فحص الملف…';
+  try{
+    let content;
+    try{content=JSON.parse((await file.text()).replace(/^\uFEFF/,''));}catch{if(g===generation)status.textContent='الملف لا يحتوي على JSON صالح.';return;}
+    if(g!==generation||!identity?.permissions.includes('curriculum:edit'))return;
+    const payload=JSON.stringify({content});
+    if(new TextEncoder().encode(payload).length>MAX_IMPORT_BYTES){status.textContent='المحتوى أكبر من الحد المسموح للاستيراد.';return;}
+    const result=await api('/api/draft/check',{content});
+    if(g!==generation||!identity?.permissions.includes('curriculum:edit'))return;
+    if(result.valid!==true){
+      status.textContent='الملف غير متوافق؛ لم يتم استيراده.\n'+(result.issues||[]).slice(0,20).map(i=>i.code+' — '+i.path).join('\n');
+      return;
+    }
+    const lessons=content.units.flatMap(u=>u.lessons),activities=lessons.reduce((n,l)=>n+l.activities.length,0);
+    importCandidate={content,g};
+    status.textContent='تم الفحص: '+content.title+' — '+content.units.length+' وحدة، '+lessons.length+' درس، '+activities+' نشاط. لم يتم الحفظ أو النشر.';
+    $('importApply').disabled=false;
+  }catch(e){if(g===generation){status.textContent=e.status===401||e.status===403?'انتهت الجلسة أو لا توجد صلاحية للاستيراد.':'تعذر فحص الملف؛ لم يتغير أي منهج.';}}
+  finally{draftBusy=false;controls.forEach(b=>b.disabled=false);$('visualEditor').disabled=false;}
+};
+$('importApply').onclick=()=>{
+  if(!canImport()||!importCandidate||importCandidate.g!==generation||!confirmDiscard())return;
+  const content=importCandidate.content;
+  setDraft({content});
+  // Import is not a save. A new ID/revision is assigned only by explicit save.
+  draftBaseline='';
+  $('draftStatus').textContent='تم فتح الملف كمسودة جديدة غير محفوظة. راجع المحتوى ثم اضغط حفظ المسودة.';
+  $('draftStatus').scrollIntoView({block:'nearest'});
+};
+
 function clearSubscribers(){
   $('subscriberResults').replaceChildren();$('subscriberStatus').textContent='';$('subscriberNext').disabled=true;subscriberNext=null;
 }
@@ -304,7 +357,7 @@ $('familyPilotEmail').oninput=()=>{familyPreview=null;$('familyPilotResult').tex
 $('familyPilotLookup').onclick=()=>familyTask(async g=>{const email=$('familyPilotEmail').value.trim();familyPreview=null;$('familyPilotResult').textContent='';const r=await api('/api/family-pilot/lookup',{email});if(g===generation&&email===$('familyPilotEmail').value.trim()){showFamilyPilot(email,r);$('familyPilotStatus').textContent='تم تحميل الحالة التجريبية.';}});
 $('familyPilotChange').onclick=()=>familyTask(async g=>{const p=familyPreview;if(!p||p.email!==$('familyPilotEmail').value.trim()||!confirm('تأكيد تغيير حالة الحساب التجريبي؟'))return;const r=await api('/api/family-pilot/state',{email:p.email,expectedDisabled:p.disabled,disabled:!p.disabled});if(g===generation&&p.email===$('familyPilotEmail').value.trim()){showFamilyPilot(p.email,r);$('familyPilotStatus').textContent='تم حفظ الحالة.';}});
 async function refresh(){
-  const g=++generation;editorReady=false;$('draftEditor').hidden=true;$('newDraft').disabled=true;
+  const g=++generation;resetImport();editorReady=false;$('draftImport').hidden=true;$('draftEditor').hidden=true;$('newDraft').disabled=true;
   try{
     const current=await api('/api/session');if(g!==generation)return;
     $('preview').hidden=true;$('sample').replaceChildren();
@@ -314,6 +367,7 @@ async function refresh(){
     clearBilling();$('billingPanel').hidden=hosted||!current.permissions.includes('billing:manage');$('billingNav').hidden=$('billingPanel').hidden;
   $('remoteConfigPanel').hidden=hosted||!identity?.permissions.includes('settings:manage');
     const canRead=current.permissions.includes('curriculum:read'),canEdit=current.permissions.includes('curriculum:edit');
+    $('draftImport').hidden=!(canRead&&canEdit);
     $('drafts').hidden=!canRead;$('draftNav').hidden=!canRead;$('draftEditor').hidden=true;$('draftJson').readOnly=!canEdit;$('newDraft').hidden=!canEdit;$('checkDraft').hidden=!canEdit;$('saveDraft').hidden=!canEdit;
     if(!canRead)clearDrafts();
     else{if(!canEdit){$('draftJson').value='';draftBaseline='';draftId=null;draftRevision=0;renderEditor();}else if(!$('draftJson').value)setDraft(null);await loadDrafts();if(g!==generation)return;}
