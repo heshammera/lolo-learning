@@ -1,0 +1,16 @@
+{
+  "name": "lolo-document-ocr-pilot",
+  "version": "0.1.0",
+  "private": true,
+  "scripts": {
+    "build": "node build.cjs",
+    "serve": "node serve.cjs"
+  },
+  "dependencies": {
+    "pdfjs-dist": "5.4.624",
+    "tesseract.js": "7.0.0",
+    "tesseract.js-core": "7.0.0",
+    "@tesseract.js-data/ara": "1.0.0",
+    "@tesseract.js-data/eng": "1.0.0"
+  }
+}
