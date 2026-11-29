@@ -9,6 +9,8 @@ on:
       - 'tests/test_family_mail.py'
       - 'tests/test_family_credentials.py'
       - 'billing.py'
+      - 'billing_upgrade.py'
+      - 'tests/test_billing_upgrade.py'
       - 'offline_license.py'
       - 'offline_license_lifecycle.py'
       - 'tests/test_offline_license_lifecycle.py'
@@ -130,6 +132,7 @@ jobs:
           .venv/bin/python -m unittest discover -s tests -p 'test_pronunciation_contract.py' -v
           .venv/bin/python -m unittest discover -s tests -p 'test_homework_*.py' -v
           .venv/bin/python -m unittest discover -s tests -p 'test_billing.py' -v
+          .venv/bin/python -m unittest discover -s tests -p 'test_billing_upgrade.py' -v
           .venv/bin/python -m unittest discover -s tests -p 'test_billing_entitlements.py' -v
           .venv/bin/python -m unittest discover -s tests -p 'test_billing_owner.py' -v
           .venv/bin/python -m unittest discover -s tests -p 'test_billing_preview.py' -v
