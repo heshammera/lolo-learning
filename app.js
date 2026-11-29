@@ -216,6 +216,52 @@ async function playWelcomeNarration(step, button) {
   }
 }
 
+function pickerAllowed(){
+  return parentGate.isUnlocked()&&$('#parentSheet').classList.contains('open')&&storage.profiles.selectedId()===storage.profiles.activeId;
+}
+function renderPickerCards(programs,program,unit){
+  const root=$('#curriculumCards'),units=$('#unitCards');
+  root.replaceChildren();units.replaceChildren();
+  const make=(container,id,title,description,selected,icon,handler)=>{
+    const button=document.createElement('button');button.type='button';button.className='curriculum-tile';button.dataset.pickerId=id;
+    button.setAttribute('aria-pressed',String(selected));
+    const badge=document.createElement('span');badge.className='curriculum-tile-icon';badge.textContent=icon;badge.setAttribute('aria-hidden','true');
+    const copy=document.createElement('span');copy.className='curriculum-tile-copy';const name=document.createElement('strong'),detail=document.createElement('small');
+    name.textContent=title;detail.textContent=description;copy.append(name,detail);
+    const marker=document.createElement('span');marker.className='curriculum-tile-mark';marker.textContent=selected?'✓':'';marker.setAttribute('aria-hidden','true');
+    button.append(badge,copy,marker);
+    button.onclick=()=>{
+      if(!pickerAllowed()||button.getAttribute('aria-pressed')==='true')return;
+      handler();[...container.children].find(b=>b.dataset.pickerId===id)?.focus();
+    };container.append(button);
+  };
+  for(const p of programs){
+    const subject=subjectCatalog.forProgram(p,course),total=p.units.reduce((n,u)=>n+u.lessons.length,0);
+    make(root,p.id,p.curriculumLabel||p.title,subject.label+' · '+p.units.length+' وحدة · '+total+' درس',p.id===program.id,subject.icon,()=>{
+      refreshLessonPicker(p.id,null,$('#gradeSelect').value);renderParentReport();
+    });
+  }
+  for(const [index,u] of program.units.entries()){
+    const total=unitTotals(u);
+    make(units,u.id,u.title,total.mastered+' من '+total.lessons+' دروس مكتملة',u.id===unit.id,String(index+1),()=>{
+      refreshLessonPicker(program.id,u.id,$('#gradeSelect').value);renderParentReport();
+    });
+  }
+}
+function resetLessonFilter(){
+  $('#lessonSearch').value='';$('#lessonFilter').value='all';
+}
+function applyLessonFilter(){
+  const search=$('#lessonSearch').value.trim().toLocaleLowerCase();
+  const filter=$('#lessonFilter').value;let count=0;
+  const rows=$('#lessonChoices').children;
+  for(const row of rows){
+    const matches=!search||row.dataset.searchText.includes(search);
+    const state=filter==='all'||row.dataset.lessonState===filter;
+    row.hidden=!(matches&&state);if(!row.hidden)count++;
+  }
+  $('#lessonFilterStatus').textContent='عرض '+count+' من '+rows.length+' درس'+(count?'':' — جرّبي كلمة أخرى أو أزيلي التصفية.');
+}
 function refreshLessonPicker(programId, unitId, requestedGradeId = '') {
   const programs = programList();
   const savedProgram = programs.find(item => item.id === programId) || programs.find(item => item.id === storage.get('lolo-selected-program'));
@@ -231,6 +277,9 @@ function refreshLessonPicker(programId, unitId, requestedGradeId = '') {
   const unit = program.units.find(item => item.id === unitId) || program.units[0];
   if (!unit) return;
   $('#unitSelect').value = unit.id;
+  const filterKey=program.id+'/'+unit.id;
+  if($('#lessonSearch').dataset.scope!==filterKey){resetLessonFilter();$('#lessonSearch').dataset.scope=filterKey;}
+  renderPickerCards(gradePrograms,program,unit);
   renderUnitSummary(unit);
   renderLessonChoices(unit);
   renderProgramTests(program);
@@ -244,6 +293,8 @@ function renderLessonChoices(unit) {
   for (const lesson of unit.lessons) {
     const row = document.createElement('div');
     row.className = 'lesson-choice';
+    row.dataset.searchText=String(lesson.title||'').concat(' ',lesson.focus||'').toLocaleLowerCase();
+    row.dataset.lessonState=mastered.has(lesson.id)?'completed':'remaining';
     const button = document.createElement('button');
     button.type = 'button';
     button.className = 'lesson-choice-main';
@@ -301,6 +352,7 @@ function renderLessonChoices(unit) {
     }
     list.appendChild(row);
   }
+  applyLessonFilter();
 }
 
 function encouragementMark(percent) {
@@ -3234,6 +3286,7 @@ function closeParentGateModal(restoreFocus = true) {
 }
 
 function closeParentSettings() {
+  resetLessonFilter();applyLessonFilter();
   $('#nativeReminderPanel').hidden=true;$('#nativeReminderStatus').textContent='';
   $('#learningReminders')?.replaceChildren();
   $('#parentReport')?.replaceChildren();
@@ -3847,6 +3900,9 @@ $('#parentQuickNav').addEventListener('click',event=>{
 });
 for (const id of ['learningPath', 'sessionMinutes', 'speechPace', 'hintLevel', 'rewardSeconds', 'reminderHour']) $(`#${id}`).onchange = saveParentSettings;
 for (const id of ['repeatWords', 'rewardEnabled','remindersEnabled','dailyReminder']) $(`#${id}`).onchange = saveParentSettings;
+$('#lessonSearch').oninput=()=>{if(pickerAllowed())applyLessonFilter();};
+$('#lessonFilter').onchange=()=>{if(pickerAllowed())applyLessonFilter();};
+$('#lessonFilterClear').onclick=()=>{if(pickerAllowed()){resetLessonFilter();applyLessonFilter();$('#lessonSearch').focus();}};
 $('#lessonTab').onclick = () => showPickerTab('lessons');
 $('#testsTab').onclick = () => showPickerTab('tests');
 $('#gradeSelect').onchange = () => {
