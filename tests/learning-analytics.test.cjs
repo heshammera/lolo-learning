@@ -32,3 +32,19 @@ test('adaptive practice chooses only available local modes and does not mix evid
  assert.equal(adaptivePlan(report,{...options,eligibleIds:['b'],capabilities:{}}).length,0);
  assert.deepEqual(adaptivePlan(report,{...options,eligibleIds:['b'],capabilities:{b:{recap:true}}}).map(x=>x.mode),['recap']);
 });
+
+test('rolling periods preserve current-version evidence, latest-per-lesson and paired comparison',()=>{
+ const {periodReport}=require('../learning-analytics.js');
+ const lessons=[{...lesson('a'),subjectId:'english'},{...lesson('b'),subjectId:'math'},{...lesson('c'),subjectId:'math'}];
+ const tests={a:{...a('new',8,10,27),history:[a('before',4,10,20),a('earlier',1,10,23),a('new',8,10,27),a('old-version',10,10,28,{lessonVersion:'old'})]},b:a('only',5,5,27),c:a('future',10,10,29)};
+ const input={lessons,tests,curriculumVersion:'c1',now,days:7};
+ const before=JSON.stringify(input),r=periodReport(input);
+ assert.equal(JSON.stringify(input),before);
+ assert.equal(r.current.attempts,3);assert.equal(r.current.lessons,2);assert.equal(r.current.correct,13);assert.equal(r.current.total,15);
+ assert.equal(r.previous.percent,40);assert.equal(r.pairedLessons,1);assert.equal(r.change,40);
+ assert.equal(r.subjects[1].previous.percent,null);assert.equal(r.subjects[1].change,null);
+ assert.equal(r.timeline.length,7);assert.equal(r.timeline.reduce((n,t)=>n+t.attempts,0),3);
+ assert.equal(periodReport({...input,days:1}).current.percent,null);
+ assert.equal(periodReport({...input,days:30}).timeline.length,6);
+ assert.equal(periodReport({...input,days:2}),null);
+});

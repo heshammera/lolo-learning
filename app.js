@@ -3010,6 +3010,55 @@ function renderLearningReminders(){
     b.onclick=()=>{if(!parentGate.isUnlocked()||!$('#parentSheet').classList.contains('open'))return;if(n.kind==='review'){openOfflinePractice(n.lessonId);}else if(storage.set('lolo-learning-reminder-dismissed-day-v1',n.day)){renderLearningReminders();}};row.append(b);target.append(row);
   }
 }
+function renderPeriodReport(report){
+  const engine=window.LoloLearningAnalytics;if(!engine?.periodReport)return;
+  const profile=storage.profiles.activeId,programs=new Map(programList().map(p=>[p.id,p]));
+  const subjects=new Map(),lessons=allLessons().map(l=>{
+    const p=programs.get(l.programId),subjectId=p?.subjectId||'other';
+    subjects.set(subjectId,subjectCatalog.forProgram(p,course).label);
+    return {...l,subjectId};
+  });
+  const panel=document.createElement('section');panel.className='parent-report-card';panel.id='parentPeriodReport';
+  const title=document.createElement('strong');title.textContent='تقرير زمني لكل المواد';panel.append(title);
+  const label=document.createElement('label');label.textContent='الفترة ';
+  const select=document.createElement('select');select.id='parentReportPeriod';
+  for(const [value,text] of [[1,'آخر 24 ساعة'],[7,'آخر 7 أيام'],[30,'آخر 30 يومًا']])select.append(new Option(text,String(value)));
+  select.value='7';label.append(select);panel.append(label);
+  const body=document.createElement('div');body.id='parentPeriodResults';body.setAttribute('aria-live','polite');panel.append(body);
+  const note=document.createElement('p');note.textContent='نتائج الترديد المحفوظة فقط من إصدار المنهج الحالي؛ ليست تقييمًا للنطق أو الذكاء أو مدة الدراسة. كل فترة تعرض أحدث اختبار لكل درس. المقارنة تستخدم الدروس المشتركة فقط، والسجل المحلي محدود.';panel.append(note);
+  const line=(text,parent=body)=>{const p=document.createElement('p');p.textContent=text;parent.append(p);};
+  const fmt=s=>s.percent===null?'لا توجد نتائج محفوظة':s.percent+'% · '+s.correct+'/'+s.total+' سؤال · '+s.lessons+' درس';
+  const paint=()=>{
+    body.replaceChildren();
+    if(!profile||storage.profiles.activeId!==profile||storage.profiles.selectedId()!==profile||!parentGate.isUnlocked()||!$('#parentSheet').classList.contains('open')||$('#parentSettingsPanel').hidden||document.visibilityState==='hidden')return;
+    const data=engine.periodReport({lessons,tests:testResults,curriculumVersion:course?.curriculumVersion,days:Number(select.value)});
+    if(!data)return;
+    line('الاختبارات المحفوظة في الفترة: '+data.current.attempts);
+    line('نتيجة أحدث اختبار لكل درس: '+fmt(data.current));
+    line('الفترة السابقة: '+fmt(data.previous));
+    line(data.change===null?'لا توجد دروس مشتركة كافية للمقارنة.':'متوسط التغير للدروس المشتركة ('+data.pairedLessons+'): '+(data.change>0?'+':'')+data.change+' نقطة مئوية');
+    const bySubject=document.createElement('div');bySubject.id='parentSubjectComparison';
+    for(const s of data.subjects){
+      const row=document.createElement('div');row.className='parent-analytics-row';
+      const name=document.createElement('strong');name.textContent=subjects.get(s.id)||'مادة تعليمية';row.append(name);
+      line('الحالي: '+fmt(s.current)+' · السابق: '+fmt(s.previous),row);
+      if(s.change!==null)line('التغير في '+s.pairedLessons+' درس مشترك: '+(s.change>0?'+':'')+s.change+' نقطة',row);
+      bySubject.append(row);
+    }
+    body.append(bySubject);
+    const trend=document.createElement('div');trend.id='parentPeriodTimeline';
+    const date=new Intl.DateTimeFormat('ar-EG',data.days===1?{hour:'2-digit',minute:'2-digit'}:{day:'numeric',month:'short',hour:'2-digit'});
+    for(const t of data.timeline){
+      const row=document.createElement('div');row.className='parent-analytics-row';
+      const caption=date.format(t.from)+' — '+date.format(t.to);
+      line(caption+' · '+fmt(t),row);
+      if(t.percent!==null){const meter=document.createElement('progress');meter.max=100;meter.value=t.percent;meter.setAttribute('aria-label',caption);row.append(meter);}
+      trend.append(row);
+    }
+    body.append(trend);
+  };
+  select.onchange=paint;report.append(panel);paint();
+}
 function renderParentReport() {
   const report = $('#parentReport');
   if (!report) return;
@@ -3034,6 +3083,7 @@ function renderParentReport() {
     card.append(strong, text); report.appendChild(card);
   };
   addCard('الدروس', `${completed} من ${lessons.length} مكتمل`);
+  renderPeriodReport(report);
   addCard('الإجابات', `${correct} صح · ${wrong} محتاجة مراجعة · ${total ? Math.round(correct / total * 100) : 0}% صح`);
   const analytics=window.LoloLearningAnalytics?.summarize({lessons,completedIds:[...mastered],tests:testResults,traces:traceResults,visual:visualHistory,visualVersion:visualBank.version,curriculumVersion:course?.curriculumVersion});
   if(analytics?.summary){

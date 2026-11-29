@@ -155,6 +155,12 @@ async function verifyPractice(page){
     await page.locator('#parentSettingsTab').click();
     assert.equal(await page.evaluate(()=>typeof window.LoloLearningAnalytics?.recommend),'function');
     await page.locator('#adaptiveRecommendations').waitFor({state:'visible'});
+    await page.locator('#parentPeriodReport').waitFor({state:'visible'});
+    await page.locator('#parentReportPeriod').selectOption('30');
+    assert.equal(await page.locator('#parentPeriodTimeline > div').count(),6);
+    assert.match(await page.locator('#parentPeriodResults').textContent(),/لا توجد نتائج محفوظة/);
+    await page.locator('#parentReportPeriod').selectOption('1');
+    assert.equal(await page.locator('#parentPeriodTimeline > div').count(),4);
     assert.equal(await page.evaluate(()=>typeof window.LoloLearningReminders?.derive),'function');
     await page.locator('#learningReminders').waitFor({state:'visible'});
     assert.match(await page.locator('#learningReminders').textContent(),/متوقفة/);
