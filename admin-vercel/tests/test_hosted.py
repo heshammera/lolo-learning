@@ -21,6 +21,21 @@ class HostedTests(unittest.TestCase):
         self.assertEqual(api.route_value("/api/dispatch?route=activity-engine.js"),"/activity-engine.js")
         self.assertEqual(api.route_value("/api/dispatch?route=login&route=session"),"")
         self.assertIn("Secure",api.cookie("fixture",1800))
+    def test_vercel_rewrite_routes(self):
+        for route in (*api.POST_FIELDS,*api.GET_PATHS):
+            value=route.removeprefix("/api/").removeprefix("/")
+            self.assertEqual(api.route_value(f"{route}?route={value}&path={value}"),route)
+            self.assertEqual(api.route_value(f"/api/dispatch?route={value}&path={value}"),route)
+        for malformed in (
+            "/api/login?route=session&path=session",
+            "/api/login?route=login&path=session",
+            "/api/login?route=login&path=login&path=login",
+            "/api/login?route=login&other=login",
+            "/api/login?route=login&route=login",
+            "/api/dispatch?route=unknown&path=unknown",
+            "/api/login?path=login",
+        ):
+            self.assertEqual(api.route_value(malformed),"")
     def test_catalog_and_exact_validator(self):
         entries=library()
         self.assertEqual(len(entries),29)
