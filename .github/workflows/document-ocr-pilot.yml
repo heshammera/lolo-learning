@@ -1,0 +1,30 @@
+name: Document OCR pilot
+on:
+  push:
+    paths:
+      - 'admin-src/ocr-pilot/**'
+      - '.github/workflows/document-ocr-pilot.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  browser-ocr:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - run: npm install --prefix admin-src/ocr-pilot --ignore-scripts --no-audit --no-fund
+      - run: npm run build --prefix admin-src/ocr-pilot
+      - run: |
+          sudo apt-get update
+          sudo apt-get install -y fonts-noto-core
+          npm install --prefix "$RUNNER_TEMP/lolo-ocr-browser" --no-package-lock --no-save playwright@1.56.1
+          "$RUNNER_TEMP/lolo-ocr-browser/node_modules/.bin/playwright" install --with-deps chromium
+      - run: |
+          node admin-src/ocr-pilot/serve.cjs &
+          trap 'kill $!' EXIT
+          for i in $(seq 1 20); do curl -fsS http://127.0.0.1:4191/ >/dev/null && break; sleep 1; done
+          NODE_PATH="$RUNNER_TEMP/lolo-ocr-browser/node_modules" node admin-src/ocr-pilot/test.cjs
