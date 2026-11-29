@@ -32,6 +32,33 @@ def boundary(db,require_tls):
         ('lolo_parents','lolo_children','lolo_admin_users','lolo_cms_drafts','lolo_billing_orders','lolo_shared_request_budget'))""").fetchone()[0]
     if mixed:raise ValueError("Mixed database rejected.")
 
+def role_boundary(db,writer=False):
+    """Effective permissions, including inherited privileges. Never try a write to test access."""
+    row=db.execute("""SELECT r.rolsuper,r.rolcreaterole,r.rolcreatedb,r.rolreplication,r.rolbypassrls,
+        pg_has_role(c.relowner,'USAGE'),
+        has_schema_privilege(n.oid,'CREATE'),
+        has_database_privilege(current_database(),'CREATE'),
+        has_table_privilege(c.oid,'SELECT'),
+        has_table_privilege(c.oid,'INSERT'),
+        has_table_privilege(c.oid,'UPDATE'),
+        has_table_privilege(c.oid,'DELETE'),
+        has_table_privilege(c.oid,'TRUNCATE'),
+        has_table_privilege(c.oid,'REFERENCES'),
+        has_table_privilege(c.oid,'TRIGGER'),
+        has_any_column_privilege(c.oid,'INSERT'),
+        has_any_column_privilege(c.oid,'UPDATE'),
+        has_any_column_privilege(c.oid,'REFERENCES')
+        FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
+        JOIN pg_roles r ON r.rolname=current_user
+        WHERE c.oid=to_regclass('lolo_public_content_catalog')
+        AND n.nspname='public' AND c.relkind='r'""").fetchone()
+    if not row or any(row[:8]) or not row[8] or any(row[11:15]) or row[17]:
+        raise ValueError("Catalog role exceeds permitted privileges or schema missing.")
+    if writer:
+        if not row[9] or not row[10]:raise ValueError("Catalog writer grants missing.")
+    elif any(row[9:11]) or any(row[15:17]):
+        raise ValueError("Catalog reader must be SELECT-only.")
+
 def rows(db):
     packages=[r[0] for r in db.execute("SELECT envelope FROM lolo_public_content_catalog ORDER BY draft_id LIMIT 13").fetchall()]
     if len(json.dumps(packages,ensure_ascii=False).encode())>MAX_FILE:raise ValueError("Catalog too large.")
@@ -42,6 +69,7 @@ def read_catalog(dsn,require_tls=True):
         with connect(dsn) as db:
             db.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
             boundary(db,require_tls)
+            if require_tls:role_boundary(db)
             return rows(db)
     except Exception:raise RuntimeError("Content catalog unavailable.") from None
 
@@ -70,6 +98,7 @@ def publish(dsn,envelope,keys,expected_sequence,require_tls=True):
     from psycopg.types.json import Jsonb
     with connect(dsn) as db:
         boundary(db,require_tls)
+        if require_tls:role_boundary(db,writer=True)
         db.execute("SELECT pg_advisory_xact_lock(%s)",(LOCK,))
         entries=rows(db)
         old=entries.get(meta["draftId"])
