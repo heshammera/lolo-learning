@@ -57,3 +57,29 @@ class BillingDatabaseTests(unittest.TestCase):
             with self.store.connect() as db:
                 db.execute("UPDATE lolo_billing_orders SET expires_at=CURRENT_TIMESTAMP-INTERVAL '1 minute' WHERE id=%s",(annual["id"],))
             with self.assertRaises(FamilyError):billing.test_settle(self.store,annual["id"],299000,"EGP")
+
+    def test_same_plan_explicit_renewal_preserves_days_and_is_replay_safe(self):
+        flags={"LOLO_BILLING_STAGING":"true","LOLO_BILLING_RENEWAL_STAGING":"true"}
+        with patch.dict(os.environ,flags):
+            first=billing.create_order(self.store,self.a,"plus","monthly",str(uuid.uuid4()))
+            billing.test_settle(self.store,first["id"],first["amountMinor"],"EGP")
+            with self.store.connect() as db:
+                db.execute("UPDATE lolo_billing_test_entitlements SET ends_at=CURRENT_TIMESTAMP+INTERVAL '5 days' WHERE order_id=%s",(first["id"],))
+                expected=db.execute("SELECT ends_at+INTERVAL '1 month' FROM lolo_billing_test_entitlements WHERE order_id=%s",(first["id"],)).fetchone()[0]
+            status=billing.renewal_status(self.store,self.a)
+            self.assertTrue(status["eligible"]);self.assertFalse(billing.renewal_status(self.store,self.b)["eligible"])
+            before=status["endsAt"]
+            second=billing.create_order(self.store,self.a,"plus","monthly",str(uuid.uuid4()))
+            wrong=billing.create_order(self.store,self.a,"family","monthly",str(uuid.uuid4()))
+            with self.assertRaises(FamilyError):billing.test_settle(self.store,second["id"],second["amountMinor"],"EGP")
+            with self.assertRaises(FamilyError):billing.test_settle(self.store,wrong["id"],wrong["amountMinor"],"EGP",renewal_expected_end=before)
+            with self.assertRaises(FamilyError):billing.test_settle(self.store,second["id"],second["amountMinor"],"EGP",renewal_expected_end="stale")
+            with patch.dict(os.environ,{"LOLO_BILLING_RENEWAL_STAGING":"false"}):
+                with self.assertRaises(FamilyError):billing.test_settle(self.store,second["id"],second["amountMinor"],"EGP",renewal_expected_end=before)
+            billing.test_settle(self.store,second["id"],second["amountMinor"],"EGP",renewal_expected_end=before)
+            self.assertEqual(billing.test_subscription(self.store,self.a)["endsAt"],expected.isoformat())
+            billing.test_settle(self.store,second["id"],second["amountMinor"],"EGP",renewal_expected_end=before)
+            self.assertEqual(billing.test_subscription(self.store,self.a)["endsAt"],expected.isoformat())
+            third=billing.create_order(self.store,self.a,"plus","monthly",str(uuid.uuid4()))
+            with self.assertRaises(FamilyError):billing.test_settle(self.store,third["id"],third["amountMinor"],"EGP",renewal_expected_end=before)
+            self.assertEqual(billing.read_order(self.store,self.a,third["id"])["status"],"pending")
