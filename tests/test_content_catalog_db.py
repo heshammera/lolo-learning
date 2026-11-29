@@ -4,7 +4,7 @@ from concurrent.futures import ThreadPoolExecutor
 ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT/"admin-src"))
 from content_packages import sign_package,public_jwk
-from content_catalog_db import configured_dsn,connect,read_catalog,publish,verified_envelope
+from content_catalog_db import configured_dsn,connect,read_catalog,publish,verified_envelope,role_boundary
 D="11111111-1111-4111-8111-111111111111"
 R="22222222-2222-4222-8222-222222222222"
 S="33333333-3333-4333-8333-333333333333"
@@ -52,3 +52,33 @@ class CatalogTest(unittest.TestCase):
             with self.assertRaises(ValueError):publish(DSN,signed(current+2,1,R,"First"),keys,current+1,False)
         finally:
             with connect(DSN) as db:db.execute("DROP TABLE lolo_parents")
+
+    def test_actual_reader_writer_effective_permissions(self):
+        self.assertEqual(os.environ["LOLO_TEST_CATALOG_DATABASE_URL"],DSN)
+        with connect(DSN) as db:
+            db.execute((ROOT/"database/content-catalog/001_catalog.sql").read_text())
+            db.execute("CREATE ROLE lolo_catalog_reader_fixture NOLOGIN")
+            db.execute("CREATE ROLE lolo_catalog_writer_fixture NOLOGIN")
+            db.execute("GRANT USAGE ON SCHEMA public TO lolo_catalog_reader_fixture,lolo_catalog_writer_fixture")
+            db.execute("GRANT SELECT ON lolo_public_content_catalog TO lolo_catalog_reader_fixture,lolo_catalog_writer_fixture")
+            db.execute("GRANT INSERT,UPDATE ON lolo_public_content_catalog TO lolo_catalog_writer_fixture")
+            with self.assertRaises(ValueError):role_boundary(db)
+            db.execute("SET LOCAL ROLE lolo_catalog_reader_fixture")
+            role_boundary(db)
+            with self.assertRaises(ValueError):role_boundary(db,writer=True)
+            db.execute("RESET ROLE")
+            db.execute("GRANT UPDATE(sequence) ON lolo_public_content_catalog TO lolo_catalog_reader_fixture")
+            db.execute("SET LOCAL ROLE lolo_catalog_reader_fixture")
+            with self.assertRaises(ValueError):role_boundary(db)
+            db.execute("RESET ROLE")
+            db.execute("REVOKE UPDATE(sequence) ON lolo_public_content_catalog FROM lolo_catalog_reader_fixture")
+            db.execute("SET LOCAL ROLE lolo_catalog_writer_fixture")
+            role_boundary(db,writer=True)
+            with self.assertRaises(ValueError):role_boundary(db)
+            db.execute("RESET ROLE")
+            db.execute("GRANT DELETE ON lolo_public_content_catalog TO lolo_catalog_writer_fixture")
+            db.execute("SET LOCAL ROLE lolo_catalog_writer_fixture")
+            with self.assertRaises(ValueError):role_boundary(db,writer=True)
+            db.execute("RESET ROLE")
+            # DDL exists only inside this disposable test transaction.
+            db.rollback()

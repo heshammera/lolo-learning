@@ -14,6 +14,7 @@ on:
       - 'database/content-catalog/**'
       - 'scripts/publish_content.py'
       - 'scripts/export_content.py'
+      - 'scripts/check_content_readiness.py'
       - 'tests/test_admin_content_packages.py'
       - 'tests/test_content_catalog_db.py'
       - 'tests/test_content_delivery.py'
