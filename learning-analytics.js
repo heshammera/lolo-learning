@@ -72,7 +72,42 @@
    return {...item,mode,intensity};
   }).filter(item=>item.mode);
  }
- const api=Object.freeze({summarize,recommend,adaptivePlan});
+ // Compare only retained, current-version repetition tests. Each lesson has
+ // equal weight in the paired change, and absent evidence is never a zero.
+ function periodReport({lessons=[],tests={},curriculumVersion=null,now=Date.now(),days=7}={}){
+  if(!Array.isArray(lessons)||!Number.isFinite(now)||![1,7,30].includes(days))return null;
+  const day=86400000,start=now-days*day,prior=start-days*day;
+  const seen=new Set(),records=[];
+  for(const l of lessons){
+   if(!l||typeof l.id!=='string'||!l.id||seen.has(l.id))continue;seen.add(l.id);
+   const subject=typeof l.subjectId==='string'&&l.subjectId?l.subjectId:'other';
+   const raw=own(tests,l.id),byId=new Map();
+   for(const r of [...(Array.isArray(raw?.history)?raw.history.slice(-10):[]),raw]){
+    const a=assessment(r,l,curriculumVersion,now);
+    if(a&&a.at>prior&&!byId.has(a.id))byId.set(a.id,a);
+   }
+   records.push({id:l.id,subject,results:[...byId.values()].sort((a,b)=>a.at-b.at||a.id.localeCompare(b.id))});
+  }
+  const latest=(row,from,to)=>row.results.filter(r=>r.at>from&&r.at<=to).at(-1)||null;
+  function snapshot(rows,from,to){
+   const tests=rows.map(row=>latest(row,from,to)).filter(Boolean);
+   const correct=tests.reduce((n,r)=>n+r.correct,0),total=tests.reduce((n,r)=>n+r.total,0);
+   return {lessons:tests.length,correct,total,percent:score(correct,total),attempts:rows.reduce((n,r)=>n+r.results.filter(a=>a.at>from&&a.at<=to).length,0)};
+  }
+  function group(rows){
+   const pairs=rows.map(r=>[latest(r,prior,start),latest(r,start,now)]).filter(([a,b])=>a&&b);
+   return {current:snapshot(rows,start,now),previous:snapshot(rows,prior,start),pairedLessons:pairs.length,
+    change:pairs.length?Math.round(pairs.reduce((n,[a,b])=>n+b.percent-a.percent,0)/pairs.length):null};
+  }
+  const subjects=[...new Set(records.map(r=>r.subject))].map(id=>({id,...group(records.filter(r=>r.subject===id))}));
+  const bucketCount=days===1?4:days===7?7:6;
+  const timeline=Array.from({length:bucketCount},(_,i)=>{
+   const from=start+(now-start)*i/bucketCount,to=start+(now-start)*(i+1)/bucketCount;
+   return {from,to,...snapshot(records,from,to)};
+  });
+  return {days,start,now,...group(records),subjects,timeline};
+ }
+ const api=Object.freeze({summarize,recommend,adaptivePlan,periodReport});
  if(typeof module!=='undefined'&&module.exports)module.exports=api;
  if(typeof window!=='undefined')window.LoloLearningAnalytics=api;
 })();

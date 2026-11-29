@@ -53,7 +53,19 @@ class HostedFamilyPilotTest(unittest.TestCase):
                 self.assertEqual(response.headers.get("Cache-Control"),"no-store")
                 return response.status,json.load(response)
         def login(email):
-            return request({"action":"login","email":email,"password":password})
+            # The database stores only the current minute; crossing a minute
+            # between requests legitimately resets usage to one.
+            with pilot.connect() as db:
+                before=db.execute("SELECT window_start,used FROM lolo_shared_request_budget WHERE bucket='login-minute'").fetchone()
+            response=request({"action":"login","email":email,"password":password})
+            with pilot.connect() as db:
+                after=db.execute("SELECT window_start,used FROM lolo_shared_request_budget WHERE bucket='login-minute'").fetchone()
+            self.assertIsNotNone(after)
+            if before and after[0]==before[0]:self.assertEqual(after[1],before[1]+1)
+            else:
+                if before:self.assertGreater(after[0],before[0])
+                self.assertEqual(after[1],1)
+            return response
         env={"VERCEL":"1","VERCEL_ENV":"production","LOLO_DATABASE_URL":PRIMARY,
              "LOLO_FAMILY_PILOT_MODE":"synthetic","LOLO_FAMILY_PILOT_DATABASE_URL":PILOT,
              "LOLO_BUDGET_DATABASE_URL":PILOT,"LOLO_SHARED_REQUEST_BUDGET":"required",
@@ -82,8 +94,6 @@ class HostedFamilyPilotTest(unittest.TestCase):
             self.assertEqual(request({"action":"logout"},a)[0],200)
             self.assertEqual(request(read,a)[0],401)
             self.assertEqual(request(read,second),(200,first))
-            with pilot.connect() as db:
-                self.assertGreaterEqual(db.execute("SELECT used FROM lolo_shared_request_budget WHERE bucket='login-minute'").fetchone()[0],4)
             with patch.dict(os.environ,{"LOLO_BUDGET_DATABASE_URL":PRIMARY}):
                 self.assertFalse(request()[1]["familyUiEnabled"])
                 self.assertEqual(request(read,second)[0],503)
