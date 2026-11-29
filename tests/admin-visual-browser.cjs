@@ -6,18 +6,23 @@ const validator=require('../admin-src/cms-validate.cjs');
 (async()=>{
  const browser=await chromium.launch({headless:true});
  try{
-  const page=await browser.newPage({viewport:{width:1280,height:900}});const errors=[];let saved=null,revision=0,ownerMode=false;
+  const page=await browser.newPage({viewport:{width:1280,height:900}});const errors=[];let saved=null,revision=0,ownerMode=false,sourceParts=[],sourceHash=null,sourceCancelled=false,largeSourceEnabled=true;
   page.on('pageerror',e=>errors.push(e.message));page.on('dialog',d=>d.accept());
   await page.route('http://127.0.0.1:4180/**',async route=>{
     const url=new URL(route.request().url()).pathname;
     const files={'/':'admin-src/web/index.html','/admin.css':'admin-src/web/admin.css','/admin.js':'admin-src/web/admin.js','/cms-editor.js':'admin-src/web/cms-editor.js','/activity-engine.js':'activity-engine.js'};
     if(files[url])return route.fulfill({path:path.resolve(__dirname,'..',files[url]),contentType:url==='/'?'text/html':url.endsWith('.css')?'text/css':'application/javascript'});
+    if(url==='/api/draft/source/capabilities')return route.fulfill({json:{largeUploads:largeSourceEnabled,maxBytes:largeSourceEnabled?10*1024*1024:512*1024,maxPdfPages:largeSourceEnabled?200:25}});
     if(url==='/api/session')return route.fulfill({json:{role:ownerMode?'owner':'content-manager',permissions:['library:read','curriculum:read','curriculum:edit',...(ownerMode?['curriculum:publish']:[])]}});
     if(url==='/api/library')return route.fulfill({json:{activities:library.query()}});
     if(url==='/api/drafts')return route.fulfill({json:{drafts:saved?[{id:ownerMode?'11111111-1111-4111-8111-111111111111':'test-draft',revision,title:saved.title}]:[]}});
     if(url==='/api/draft/read')return route.fulfill({json:{id:ownerMode?'11111111-1111-4111-8111-111111111111':'test-draft',revision,content:saved,status:ownerMode?'published':'draft'}});
     if(url==='/api/draft/history')return route.fulfill({json:{releases:[{id:'22222222-2222-4222-8222-222222222222',version:2,active:true},{id:'33333333-3333-4333-8333-333333333333',version:1,active:false}]}});
     const body=route.request().postDataJSON();
+    if(url==='/api/draft/source/begin'){sourceParts=[];sourceHash=body.sha256;sourceCancelled=false;return route.fulfill({json:{id:'fixture-upload',chunkSize:1024*1024}});}
+    if(url==='/api/draft/source/chunk'){assert.equal(body.id,'fixture-upload');sourceParts.push(Buffer.from(body.data,'base64'));return route.fulfill({json:{received:body.part}});}
+    if(url==='/api/draft/source/extract'){assert.equal(require('node:crypto').createHash('sha256').update(Buffer.concat(sourceParts)).digest('hex'),sourceHash);return route.fulfill({json:{format:'pdf',sha256:sourceHash,blocks:[{ref:'page:'+body.start,kind:'page',text:'نص عربي'}],warnings:['PDF_LAYOUT_REVIEW'],totalPages:26,nextPage:body.start===1?26:null,reviewRequired:true}});}
+    if(url==='/api/draft/source/cancel'){sourceCancelled=true;return route.fulfill({json:{ok:true}});}
     if(url==='/api/draft/source')return route.fulfill({json:{format:'docx',blocks:[{ref:'block:1',kind:'heading',text:'<script>عنوان</script>'}],warnings:['WORD_LAYOUT_REVIEW'],reviewRequired:true}});
     if(url==='/api/draft/check')return route.fulfill({json:validator.validate(body.content)});
     if(url==='/api/draft/save'){const result=validator.validate(body.content);assert.equal(result.valid,true,JSON.stringify(result));saved=body.content;revision++;return route.fulfill({json:{saved:true,id:'test-draft',revision}});}
@@ -35,6 +40,21 @@ const validator=require('../admin-src/cms-validate.cjs');
   assert.equal(saved,null);
   await page.locator('#sourceClear').click();
   assert.equal(await page.locator('#sourceBlocks details').count(),0);
+  await page.locator('#sourceFile').setInputFiles({name:'large.pdf',mimeType:'application/pdf',buffer:Buffer.alloc(2*1024*1024+10,65)});
+  await page.locator('#sourceInspect').click();
+  await page.waitForFunction(()=>document.querySelector('#sourceProgress').value===100);
+  assert.equal(sourceParts.length,3);
+  assert.equal(await page.locator('#sourceBlocks details').count(),2);
+  assert.equal(await page.locator('#sourceBlocks summary').last().textContent(),'page:26 · صفحة');
+  await page.waitForFunction(()=>!document.querySelector('#sourceInspect').disabled);
+  assert.equal(sourceCancelled,true);
+  await page.locator('#sourceClear').click();
+  largeSourceEnabled=false;
+  await page.locator('#sourceFile').setInputFiles({name:'large-disabled.pdf',mimeType:'application/pdf',buffer:Buffer.alloc(600*1024,65)});
+  await page.locator('#sourceInspect').click();
+  await page.waitForFunction(()=>document.querySelector('#sourceStatus').textContent.includes('لم يُفعّل'));
+  assert.equal(await page.locator('#sourceBlocks details').count(),0);
+  await page.locator('#sourceClear').click();largeSourceEnabled=true;
   const imported=await page.locator('#draftJson').evaluate(el=>JSON.parse(el.value));
   imported.title='منهج مستورد تجريبي';
   const file=page.locator('#importFile');

@@ -42,6 +42,44 @@ class DraftTests(unittest.TestCase):
             for user in self.users:
                 db.execute("DELETE FROM lolo_admin_audit WHERE actor_id=%s",(user,))
                 db.execute("DELETE FROM lolo_admin_users WHERE id=%s",(user,))
+    def test_large_source_upload_integrity_permission_and_cleanup(self):
+        import base64,hashlib
+        from unittest.mock import patch
+        from source_uploads import handle,CHUNK,capabilities
+        editor,teacher,owner=self.tokens
+        raw=(b"synthetic document upload "*450000)[:10*CHUNK]
+        self.assertEqual(len(raw),10*CHUNK)
+        def call(token,action,body):return handle(self.store,token,action,body)
+        def denied(fn,status):
+            with self.assertRaises(FamilyError) as err:fn()
+            self.assertEqual(err.exception.status,status)
+        self.assertEqual(capabilities(self.store,editor),{"largeUploads":True,"maxBytes":10*CHUNK,"maxPdfPages":200})
+        denied(lambda:capabilities(self.store,teacher),403)
+        spec={"kind":"pdf","size":len(raw),"sha256":hashlib.sha256(raw).hexdigest()}
+        denied(lambda:call(teacher,"begin",spec),403)
+        denied(lambda:call(editor,"begin",{**spec,"size":10*CHUNK+1}),400)
+        uid=call(editor,"begin",spec)["id"]
+        denied(lambda:call(owner,"extract",{"id":uid,"start":1}),404)
+        denied(lambda:call(editor,"extract",{"id":uid,"start":1}),409)
+        for part in range(10):
+            data=base64.b64encode(raw[part*CHUNK:(part+1)*CHUNK]).decode()
+            body={"id":uid,"part":part,"data":data}
+            self.assertEqual(call(editor,"chunk",body)["received"],part)
+            if part==0:
+                self.assertEqual(call(editor,"chunk",body)["received"],part)
+                changed=base64.b64encode(b"x"*CHUNK).decode()
+                denied(lambda:call(editor,"chunk",{**body,"data":changed}),409)
+        with self.store.connect() as db:
+            encrypted=db.execute("SELECT data FROM lolo_cms_source_chunks WHERE upload_id=%s AND part=0",(uid,)).fetchone()[0]
+            self.assertNotIn(raw[:100],bytes(encrypted))
+        with patch("source_uploads.inspect_raw",return_value={"reviewRequired":True}) as parser:
+            self.assertTrue(call(editor,"extract",{"id":uid,"start":1})["reviewRequired"])
+            parser.assert_called_once_with("pdf",raw,1)
+        self.assertTrue(call(editor,"cancel",{"id":uid})["ok"])
+        denied(lambda:call(editor,"extract",{"id":uid,"start":1}),404)
+        with self.store.connect() as db:
+            self.assertEqual(db.execute("SELECT count(*) FROM lolo_cms_source_chunks WHERE upload_id=%s",(uid,)).fetchone()[0],0)
+
     def test_save_revision_and_permissions(self):
         editor,teacher,_=self.tokens
         content=sample()

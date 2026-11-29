@@ -9,20 +9,25 @@ import sys
 import zipfile
 from pathlib import Path
 
-MAX_BYTES = 512 * 1024
-MAX_TEXT = 80000
-MAX_BLOCKS = 250
-MAX_PAGES = 25
-MAX_EXPANDED_ZIP = 12 * 1024 * 1024
+MAX_BYTES = 10 * 1024 * 1024
+MAX_TEXT = 500000
+MAX_BLOCKS = 2500
+MAX_PAGES = 200
+PAGE_BATCH = 25
+MAX_EXPANDED_ZIP = 64 * 1024 * 1024
 
 class SourceError(ValueError):
     pass
 
-def extract(kind, raw):
+def extract(kind, raw, start=1):
+    if type(start) is not int or not 1 <= start <= MAX_PAGES or (kind == 'docx' and start != 1):
+        raise SourceError('INVALID_RANGE')
     if kind not in ("pdf", "docx") or not 0 < len(raw) <= MAX_BYTES:
         raise SourceError("INVALID_FILE")
     blocks, warnings = [], set()
     total = 0
+    pages = None
+    next_page = None
     def add(ref, role, text):
         nonlocal total
         if not isinstance(text, str):
@@ -43,7 +48,12 @@ def extract(kind, raw):
         if not 1 <= pages <= MAX_PAGES:
             raise SourceError("PAGE_LIMIT")
         warnings.add("PDF_LAYOUT_REVIEW")
-        for index, page in enumerate(reader.pages, 1):
+        if start > pages:
+            raise SourceError('INVALID_RANGE')
+        end = min(start + PAGE_BATCH - 1, pages)
+        next_page = end + 1 if end < pages else None
+        for index in range(start, end + 1):
+            page = reader.pages[index - 1]
             contents = page.get_contents()
             if contents is not None and len(contents.get_data()) > 4 * 1024 * 1024:
                 raise SourceError("CONTENT_LIMIT")
@@ -84,7 +94,8 @@ def extract(kind, raw):
         if not any(b["text"].strip() for b in blocks):
             warnings.add("NO_EXTRACTABLE_TEXT")
     return {"format": kind, "sha256": hashlib.sha256(raw).hexdigest(),
-            "blocks": blocks, "warnings": sorted(warnings), "reviewRequired": True}
+            "blocks": blocks, "warnings": sorted(warnings), "reviewRequired": True,
+            "totalPages": pages, "nextPage": next_page}
 
 def inspect_source(kind, encoded):
     if kind not in ("pdf", "docx") or not isinstance(encoded, str) or len(encoded) > ((MAX_BYTES+2)//3)*4:
@@ -95,14 +106,19 @@ def inspect_source(kind, encoded):
         raise SourceError("INVALID_FILE") from None
     if not 0 < len(raw) <= MAX_BYTES:
         raise SourceError("INVALID_FILE")
+    return inspect_raw(kind, raw)
+
+def inspect_raw(kind, raw, start=1):
+    if kind not in ('pdf','docx') or not 0 < len(raw) <= MAX_BYTES or type(start) is not int or not 1 <= start <= MAX_PAGES:
+        raise SourceError('INVALID_FILE')
     # Isolate parsers with CPU/time/address-space limits; do not pass service secrets.
     env = {"PATH": os.defpath, "PYTHONIOENCODING": "utf-8",
            "PYTHONPATH": os.pathsep.join(str(Path(p or ".").resolve()) for p in sys.path)}
     try:
-        result = subprocess.run([sys.executable, str(Path(__file__).resolve()), kind],
+        result = subprocess.run([sys.executable, str(Path(__file__).resolve()), kind, str(start)],
                                 input=raw, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-                                timeout=12, env=env, check=False)
-        if result.returncode or len(result.stdout) > 600000:
+                                timeout=18, env=env, check=False)
+        if result.returncode or len(result.stdout) > 3400000:
             raise SourceError("PARSER_FAILED")
         payload = json.loads(result.stdout)
     except (OSError, subprocess.TimeoutExpired, ValueError) as exc:
@@ -115,10 +131,10 @@ def inspect_source(kind, encoded):
 
 if __name__ == "__main__":
     import resource
-    resource.setrlimit(resource.RLIMIT_CPU, (8, 9))
-    resource.setrlimit(resource.RLIMIT_AS, (512*1024*1024, 512*1024*1024))
+    resource.setrlimit(resource.RLIMIT_CPU, (12, 13))
+    resource.setrlimit(resource.RLIMIT_AS, (768*1024*1024, 768*1024*1024))
     try:
-        answer = extract(sys.argv[1], sys.stdin.buffer.read(MAX_BYTES+1))
+        answer = extract(sys.argv[1], sys.stdin.buffer.read(MAX_BYTES+1), int(sys.argv[2]))
     except SourceError as exc:
         answer = {"error": str(exc)}
     except Exception:

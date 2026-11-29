@@ -1,7 +1,7 @@
 'use strict';
 const $=id=>document.getElementById(id);
 const hosted=document.body.dataset.hosted==='true';
-let draftRows=[],importCandidate=null,sourceBusy=false,sourceEpoch=0;
+let draftRows=[],importCandidate=null,sourceBusy=false,sourceEpoch=0,sourceUpload=null;
 const MAX_IMPORT_BYTES=180*1024;
 let entries=[],identity=null,generation=0,draftId=null,draftRevision=0,draftBusy=false,draftBaseline='',draftState='draft',editorReady=false;
 async function api(path,body){
@@ -198,10 +198,10 @@ async function draftAction(save){
 }
 $('checkDraft').onclick=()=>draftAction(false);$('saveDraft').onclick=()=>draftAction(true);
 function clearSource(){
-  sourceEpoch++;$('sourceFile').value='';$('sourceStatus').textContent='';$('sourceBlocks').replaceChildren();
+  sourceEpoch++;const uid=sourceUpload;sourceUpload=null;if(uid&&identity)api('/api/draft/source/cancel',{id:uid}).catch(()=>{});$('sourceProgress').hidden=true;$('sourceProgress').value=0;$('sourceFile').value='';$('sourceStatus').textContent='';$('sourceBlocks').replaceChildren();
 }
 $('sourceClear').onclick=clearSource;
-$('sourceFile').onchange=()=>{sourceEpoch++;$('sourceStatus').textContent='';$('sourceBlocks').replaceChildren();};
+$('sourceFile').onchange=()=>{sourceEpoch++;const uid=sourceUpload;sourceUpload=null;if(uid&&identity)api('/api/draft/source/cancel',{id:uid}).catch(()=>{});$('sourceProgress').hidden=true;$('sourceStatus').textContent='';$('sourceBlocks').replaceChildren();};
 const sourceWarnings={
   PDF_LAYOUT_REVIEW:'راجع ترتيب النص العربي والأعمدة والجداول والمعادلات والصور مع صفحات PDF الأصلية.',
   POSSIBLE_SCAN_OR_LOW_TEXT:'بعض الصفحات قليلة النص أو مصورة؛ يلزم فحصها بصريًا أو OCR.',
@@ -211,29 +211,62 @@ const sourceWarnings={
   TABLE_LAYOUT_REVIEW:'تم عرض صفوف الجداول كنص؛ راجع الخلايا المدمجة وترتيبها.',
   NESTED_TABLE_NOT_EXTRACTED:'هناك جداول متداخلة تحتاج مراجعة مستقلة.'
 };
+function encodeBytes(bytes){let binary='';for(let i=0;i<bytes.length;i+=8192)binary+=String.fromCharCode(...bytes.subarray(i,i+8192));return btoa(binary);}
 $('sourceInspect').onclick=async()=>{
   if(!canImport()||sourceBusy)return;
   const file=$('sourceFile').files[0],kind=file?.name.toLowerCase().split('.').pop();
-  const status=$('sourceStatus'),box=$('sourceBlocks');
+  const status=$('sourceStatus'),box=$('sourceBlocks'),progress=$('sourceProgress');
   box.replaceChildren();
-  if(!file||!['pdf','docx'].includes(kind)||file.size<1||file.size>512*1024){status.textContent='اختر PDF أو DOCX بحجم لا يتجاوز 512 كيلوبايت.';return;}
-  const g=generation,epoch=++sourceEpoch;sourceBusy=true;$('sourceInspect').disabled=true;status.textContent='جارٍ استخراج المصدر…';
+  if(!file||!['pdf','docx'].includes(kind)||file.size<1||file.size>10*1024*1024){status.textContent='اختر PDF أو DOCX بحجم لا يتجاوز 10 ميجابايت.';return;}
+  const g=generation,epoch=++sourceEpoch;sourceBusy=true;$('sourceInspect').disabled=true;progress.hidden=false;progress.value=0;
+  let uid=null;
+  const active=()=>g===generation&&epoch===sourceEpoch;
+  const ensure=()=>{if(!active())throw Error('Cancelled');};
   try{
-    const bytes=new Uint8Array(await file.arrayBuffer());let binary='';
-    for(let i=0;i<bytes.length;i+=8192)binary+=String.fromCharCode(...bytes.subarray(i,i+8192));
-    if(g!==generation||epoch!==sourceEpoch)return;
-    const result=await api('/api/draft/source',{kind,data:btoa(binary)});
-    if(g!==generation||epoch!==sourceEpoch)return;
-    status.textContent='تمت معاينة '+result.blocks.length+' جزء من المصدر. يجب مراجعة الأصل؛ لم يتم حفظ أي منهج.\n'+result.warnings.map(w=>sourceWarnings[w]||w).join('\n');
-    for(const b of result.blocks){
-      const block=document.createElement('details'),label=document.createElement('summary'),body=document.createElement('pre');
-      label.textContent=b.ref+' · '+({page:'صفحة',heading:'عنوان',paragraph:'فقرة','table-row':'صف جدول'}[b.kind]||'نص');
-      body.textContent=b.text||'لا يوجد نص قابل للاستخراج في هذا الجزء.';body.dir='auto';
-      block.append(label,body);box.append(block);
+    status.textContent='جارٍ تجهيز الملف…';
+    const bytes=new Uint8Array(await file.arrayBuffer());ensure();
+    const hash=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),b=>b.toString(16).padStart(2,'0')).join('');ensure();
+    const caps=await api('/api/draft/source/capabilities');ensure();
+    if(bytes.length>caps.maxBytes){progress.hidden=true;status.textContent='رفع الملفات الكبيرة لم يُفعّل بعد على خادم الإدارة. الحد الحالي 512 كيلوبايت.';return;}
+    let result;
+    if(bytes.length<=512*1024&&(kind==='docx'||!caps.largeUploads)){
+      result=await api('/api/draft/source',{kind,data:encodeBytes(bytes)});
+      if(result.nextPage!=null){progress.hidden=true;status.textContent='يتطلب PDF الذي يتجاوز 25 صفحة تفعيل معالجة المستندات الكبيرة.';return;}
     }
+    else{
+      const upload=await api('/api/draft/source/begin',{kind,size:bytes.length,sha256:hash});uid=upload.id;ensure();sourceUpload=uid;
+      if(upload.chunkSize!==1024*1024)throw Error('Unexpected upload size');
+      for(let offset=0,part=0;offset<bytes.length;offset+=upload.chunkSize,part++){
+        ensure();const body={id:uid,part,data:encodeBytes(bytes.subarray(offset,offset+upload.chunkSize))};
+        try{await api('/api/draft/source/chunk',body);}catch(e){ensure();if(e.status&&e.status<500)throw e;await api('/api/draft/source/chunk',body);}
+        ensure();progress.value=Math.min(45,45*(offset+upload.chunkSize)/bytes.length);status.textContent='رفع الملف: '+Math.round(progress.value/45*100)+'%';
+      }
+      status.textContent='جارٍ استخراج النص…';result=await api('/api/draft/source/extract',{id:uid,start:1});
+    }
+    let count=0,totalChars=0,expectedPage=1;const warnings=new Set();
+    while(true){
+      ensure();if(result.sha256&&result.sha256!==hash)throw Error('Source hash mismatch');
+      for(const w of result.warnings||[])warnings.add(w);
+      for(const b of result.blocks){
+        count++;totalChars+=b.text.length;if(count>2500||totalChars>500000)throw Error('Document review limit');
+        const block=document.createElement('details'),label=document.createElement('summary'),body=document.createElement('pre');
+        label.textContent=b.ref+' · '+({page:'صفحة',heading:'عنوان',paragraph:'فقرة','table-row':'صف جدول'}[b.kind]||'نص');
+        body.textContent=b.text||'لا يوجد نص قابل للاستخراج في هذا الجزء.';body.dir='auto';block.append(label,body);box.append(block);
+      }
+      if(result.nextPage==null)break;
+      if(!uid||kind!=='pdf'||result.nextPage!==expectedPage+25||result.nextPage>200)throw Error('Invalid page sequence');
+      expectedPage=result.nextPage;progress.value=45+50*(expectedPage-1)/result.totalPages;
+      status.textContent='استخراج صفحات PDF حتى '+(expectedPage-1)+' من '+result.totalPages+'…';
+      result=await api('/api/draft/source/extract',{id:uid,start:expectedPage});
+    }
+    ensure();progress.value=100;
+    status.textContent='تمت معاينة '+count+' جزء من المصدر. يجب مراجعة الأصل؛ لم يتم حفظ أي منهج.\n'+[...warnings].map(w=>sourceWarnings[w]||w).join('\n');
   }catch(e){
-    if(g===generation&&epoch===sourceEpoch)status.textContent=e.status===401||e.status===403?'انتهت الجلسة أو لا توجد صلاحية.':'تعذر استخراج المصدر؛ راجع نوع الملف وحجمه وعدد صفحاته، أو استخدم نسخة نصية غير مشفرة.';
-  }finally{sourceBusy=false;$('sourceInspect').disabled=false;}
+    if(active()){progress.hidden=true;box.replaceChildren();status.textContent=e.status===401||e.status===403?'انتهت الجلسة أو لا توجد صلاحية.':'تعذر إكمال قراءة الملف. تحقق من سلامته وحدود النص أو حاول مرة أخرى؛ لم يتم حفظ أي منهج.';}
+  }finally{
+    if(uid){if(sourceUpload===uid)sourceUpload=null;try{await api('/api/draft/source/cancel',{id:uid});}catch{}}
+    sourceBusy=false;$('sourceInspect').disabled=false;
+  }
 };
 function canImport(){return editorReady&&!!identity?.permissions.includes('curriculum:edit')&&!draftBusy;}
 function resetImport(){

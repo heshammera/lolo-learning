@@ -14,6 +14,7 @@ from runtime.admin_backend.admin_identity import AdminStore, FamilyError
 from runtime.admin_backend.cms_drafts import Drafts
 from runtime.admin_backend.hosted_validator import library
 from runtime.admin_backend.source_import import inspect_source, SourceError
+from runtime.admin_backend.source_uploads import handle as handle_source_upload, FIELDS as SOURCE_FIELDS, capabilities as source_capabilities
 
 COOKIE="__Host-lolo_admin_session"
 CSP="default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'; object-src 'none'"
@@ -24,7 +25,8 @@ POST_FIELDS={
  "/api/draft/transition":{"id","revision","action"},
  "/api/draft/history":{"id"}, "/api/draft/rollback":{"id","target","expectedActive"}
 }
-GET_PATHS={"/api/session","/api/library","/api/drafts","/activity-engine.js"}
+POST_FIELDS.update({"/api/draft/source/"+k:v for k,v in SOURCE_FIELDS.items()})
+GET_PATHS={"/api/draft/source/capabilities","/api/session","/api/library","/api/drafts","/activity-engine.js"}
 DISABLED_PREFIX=("/api/family-pilot/","/api/billing/","/api/settings/")
 OTHER_DSNS=("LOLO_DATABASE_URL","LOLO_FAMILY_PILOT_DATABASE_URL","LOLO_BUDGET_DATABASE_URL","LOLO_BILLING_STAGING_DATABASE_URL","LOLO_HOMEWORK_STAGING_DATABASE_URL","DATABASE_URL","POSTGRES_URL")
 
@@ -131,7 +133,7 @@ class handler(BaseHTTPRequestHandler):
     def body(self,maximum):
         if self.headers.get("Content-Type","").split(";",1)[0].strip().lower()!="application/json":raise FamilyError(415,"JSON required.")
         lengths=self.headers.get_all("Content-Length") or []
-        if len(lengths)!=1 or self.headers.get("Transfer-Encoding") or not re.fullmatch(r"[0-9]{1,6}",lengths[0]):raise FamilyError(400,"Invalid length.")
+        if len(lengths)!=1 or self.headers.get("Transfer-Encoding") or not re.fullmatch(r"[0-9]{1,7}",lengths[0]):raise FamilyError(400,"Invalid length.")
         length=int(lengths[0])
         if not 1<=length<=maximum:raise FamilyError(400,"Invalid length.")
         try:
@@ -156,7 +158,7 @@ class handler(BaseHTTPRequestHandler):
             if self.headers.get_all("Host")!=[origin.removeprefix("https://")]:raise FamilyError(403,"Invalid host.")
             if post and (self.headers.get_all("Origin")!=[origin] or self.headers.get("Sec-Fetch-Site","same-origin")!="same-origin"):raise FamilyError(403,"Invalid origin.")
             if post:
-                body=self.body(720000 if path=="/api/draft/source" else 262144 if path.startswith("/api/draft/") else 4096)
+                body=self.body(1450000 if path=="/api/draft/source/chunk" else 720000 if path=="/api/draft/source" else 262144 if path.startswith("/api/draft/") else 4096)
                 if set(body)!=POST_FIELDS[path]:raise FamilyError(400,"Invalid fields.")
             stage="database_preflight"
             store=checked_store(store)
@@ -180,8 +182,11 @@ class handler(BaseHTTPRequestHandler):
             if path=="/activity-engine.js":
                 store.inspect(token,"library:read")
                 return self.reply(200,(ROOT/"activity-engine.js").read_bytes(),"text/javascript; charset=utf-8")
+            if path=="/api/draft/source/capabilities":return self.reply(200,source_capabilities(store,token))
             if path=="/api/drafts":return self.reply(200,drafts.list(token))
             if path=="/api/draft/read":return self.reply(200,drafts.read(token,body["id"]))
+            if path.startswith("/api/draft/source/"):
+                return self.reply(200,handle_source_upload(store,token,path.removeprefix("/api/draft/source/"),body))
             if path=="/api/draft/source":
                 store.inspect(token,"curriculum:edit")
                 try:result=inspect_source(body["kind"],body["data"])
