@@ -8,7 +8,7 @@ const out=path.join(__dirname,'public');
 fs.rmSync(out,{recursive:true,force:true});fs.mkdirSync(out);
 for(const name of ['index.html','admin.js','admin.css','cms-editor.js']){
  let source=fs.readFileSync(path.join(__dirname,'web',name),'utf8');
- if(name==='index.html')source=source.replace('بيئة اختبار محلية','بيئة إدارة محمية — Vercel');
+ if(name==='index.html')source=source.replace('بيئة اختبار محلية','بيئة إدارة محمية — Vercel').replace('data-hosted="false"','data-hosted="true"');
  fs.writeFileSync(path.join(out,name),source);
 }
 console.log('LOLO_ADMIN_STATIC=PASS: 4 allowlisted assets.');

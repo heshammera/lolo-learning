@@ -9,6 +9,13 @@ spec=importlib.util.spec_from_file_location("lolo_hosted_dispatch",ROOT/"api/dis
 api=importlib.util.module_from_spec(spec);spec.loader.exec_module(api)
 from runtime.admin_backend.hosted_validator import validate,library
 class HostedTests(unittest.TestCase):
+    def test_hosted_shell_declares_capabilities(self):
+        source=(ROOT/"web/index.html").read_text()
+        built=(ROOT/"public/index.html").read_text()
+        self.assertIn('data-hosted="false"',source)
+        self.assertIn('data-hosted="true"',built)
+        for ident in ("cmsOverview","cmsCount","cmsReviewCount","cmsPublishedCount","draftSearch","draftFilter","draftCount"):
+            self.assertEqual(built.count('id="'+ident+'"'),1)
     def test_runtime_packaging(self):
         self.assertEqual(api.AdminStore.__module__, "runtime.admin_backend.admin_identity")
         self.assertEqual(api.Drafts.__module__, "runtime.admin_backend.cms_drafts")
