@@ -4,7 +4,8 @@ const labels={'selected-curricula':'مناهج مختارة','basic-tests':'اخ
 const money=n=>new Intl.NumberFormat('ar-EG',{style:'currency',currency:'EGP'}).format(n/100);
 const msg=s=>$('status').textContent=s;
 function resetQuote(){quote=null;$('discountCode').value='';$('quote').hidden=true;$('quoteText').textContent='';$('confirm').checked=false;$('create').disabled=true;}
-function clear(){$('renewalInfo').textContent='';$('pronunciationChild').replaceChildren();$('pronunciationEvidence').replaceChildren();generation++;controller?.abort();controller=null;token='';data=null;busy=false;resetQuote();$('password').value='';$('trialCode').value='';$('account').hidden=true;$('login').hidden=false;for(const id of ['plans','orders','children','devices'])$(id).replaceChildren();}
+function clearUpgrade(){$('upgradeInfo').replaceChildren();}
+function clear(){clearUpgrade();$('renewalInfo').textContent='';$('pronunciationChild').replaceChildren();$('pronunciationEvidence').replaceChildren();generation++;controller?.abort();controller=null;token='';data=null;busy=false;resetQuote();$('password').value='';$('trialCode').value='';$('account').hidden=true;$('login').hidden=false;for(const id of ['plans','orders','children','devices'])$(id).replaceChildren();}
 async function call(body){const g=generation;controller=new AbortController();const headers={'Content-Type':'application/json'};if(token)headers.Authorization='Bearer '+token;const r=await fetch('/api',{method:'POST',headers,body:JSON.stringify(body),credentials:'omit',cache:'no-store',signal:controller.signal});if(g!==generation)throw Error('انتهت الجلسة.');if(r.status===401){clear();msg('انتهت الجلسة.');throw Error('انتهت الجلسة.');}if(!r.ok)throw Error(r.status===409?'تغير السعر أو حالة الطلب؛ حدّث القائمة قبل المحاولة.':'تعذر تنفيذ الطلب ('+r.status+').');const value=await r.json();if(g!==generation)throw Error('انتهت الجلسة.');return value;}
 async function run(fn){if(busy)return;const g=generation;busy=true;document.querySelectorAll('button').forEach(b=>b.disabled=true);try{await fn();}catch(e){if(g===generation)msg(e.message+' — حدّث القائمة للتحقق.');}finally{if(g===generation){busy=false;controller=null;document.querySelectorAll('button').forEach(b=>b.disabled=false);$('create').disabled=!quote||!$('confirm').checked;}}}
 function el(tag,text,klass){const n=document.createElement(tag);n.textContent=text;if(klass)n.className=klass;return n;}
@@ -15,6 +16,23 @@ async function refresh(){const next=await call({action:'dashboard'});if(next.tes
 $('login').onsubmit=e=>{e.preventDefault();run(async()=>{try{const r=await call({action:'login',email:$('email').value.trim(),password:$('password').value});if(!/^[A-Za-z0-9_-]{43}$/.test(r.token))throw Error('جلسة غير صالحة.');token=r.token;await refresh();$('login').hidden=true;$('account').hidden=false;msg('تم الدخول التجريبي.');}finally{$('password').value='';}});};
 $('redeemTrial').onclick=()=>run(async()=>{const code=$('trialCode').value.trim().toUpperCase();if(!/^LOLO-[A-F0-9]{32}$/.test(code)||!confirm('تفعيل كود التجربة الاصطناعي؟'))return;await call({action:'redeem',code});$('trialCode').value='';await refresh();msg('تم تفعيل الاشتراك التجريبي.');});$('discountCode').oninput=()=>{if(!quote)return;if(quote.code){quote=null;resetQuote();msg('اختاري الباقة مرة أخرى بعد تغيير الكود.');}else{$('confirm').checked=false;$('create').disabled=true;}};
 $('applyDiscount').onclick=()=>run(async()=>{if(!quote)return;const q={...quote},code=$('discountCode').value.trim().toUpperCase();if(!/^SALE-[A-F0-9]{32}$/.test(code))throw Error('كود غير صالح.');const r=await call({action:'discountQuote',planId:q.planId,period:q.period,code});if(!quote||quote.operationId!==q.operationId||$('discountCode').value.trim().toUpperCase()!==code)return;quote={...q,code,expectedAmountMinor:r.amountMinor,operationId:crypto.randomUUID()};$('quoteText').textContent='قبل الخصم '+money(r.originalAmountMinor)+' · الخصم '+money(r.discountMinor)+' · الإجمالي '+money(r.amountMinor);$('confirm').checked=false;});
+$('upgradeQuote').onclick=()=>run(async()=>{
+ clearUpgrade();const r=await call({action:'upgradeQuote',operationId:crypto.randomUUID()});
+ if(r.testOnly!==true||r.status!=='quoted')throw Error('عرض غير صالح.');
+ const root=$('upgradeInfo');root.append(el('p','سعر Family: '+money(r.familyPriceMinor)+' · رصيد Plus المتبقي: '+money(r.creditMinor)+' · المطلوب: '+money(r.amountMinor)),el('p','تبدأ مدة Family الجديدة عند التسوية التجريبية. العرض صالح حتى '+new Date(r.expiresAt).toLocaleString('ar-EG')+'. لا خصم أموال.'));
+ root.append(action('تأكيد عرض الترقية التجريبي',async()=>{
+  if(!confirm('تأكيد المبلغ التجريبي '+money(r.amountMinor)+'؟ لن يتم خصم أموال.'))return;
+  const result=await call({action:'upgradeConfirm',quoteId:r.id,expectedAmountMinor:r.amountMinor});
+  if(result.testOnly!==true||result.status!=='confirmed')throw Error('تعذر التأكيد.');
+  clearUpgrade();$('upgradeInfo').textContent='تم تأكيد العرض التجريبي؛ الباقة لم تتغير. التسوية الداخلية فقط.';
+ }));
+});
+$('upgradeHistory').onclick=()=>run(async()=>{
+ clearUpgrade();const r=await call({action:'upgradeHistory'});if(r.testOnly!==true||!Array.isArray(r.quotes))throw Error('قائمة غير صالحة.');
+ const labels={quoted:'عرض',confirmed:'مؤكد تجريبيًا',cancelled:'ملغى',settled:'تمت التسوية التجريبية'};
+ for(const q of r.quotes)$('upgradeInfo').append(el('p',money(q.amountMinor)+' · '+(labels[q.status]||'غير متاح')+' · '+new Date(q.expiresAt).toLocaleString('ar-EG')));
+ if(!r.quotes.length)$('upgradeInfo').textContent='لا توجد عروض.';
+});
 $('renewalCheck').onclick=()=>run(async()=>{
  const r=await call({action:'renewalStatus'});
  if(r.testOnly!==true)throw Error('استجابة غير صالحة.');

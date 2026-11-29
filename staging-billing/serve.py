@@ -24,6 +24,9 @@ SHAPES={
  "login":{"action","email","password"},
  "dashboard":{"action"},
  "renewalStatus":{"action"},
+ "upgradeQuote":{"action","operationId"},
+ "upgradeConfirm":{"action","quoteId","expectedAmountMinor"},
+ "upgradeHistory":{"action"},
  "create":{"action","planId","period","operationId","expectedAmountMinor"},
  "cancel":{"action","orderId"},
  "discountQuote":{"action","planId","period","code"},
@@ -61,6 +64,11 @@ def dispatch(store,body,token,signing=None):
     if action=="pronunciationPreview":return pronunciation_preview.evaluate(store,token,body["childId"],body["referenceId"],body["operationId"])
     if action=="configPreview":return remote_config.preview(store,token)
     if action=="renewalStatus":return billing.renewal_status(store,token)
+    if action in ("upgradeQuote","upgradeConfirm","upgradeHistory"):
+        import billing_upgrade
+        if action=="upgradeQuote":return billing_upgrade.quote(store,token,body["operationId"])
+        if action=="upgradeConfirm":return billing_upgrade.confirm(store,token,body["quoteId"],body["expectedAmountMinor"])
+        return billing_upgrade.history(store,token)
     if action=="dashboard":
         return {"plans":billing.catalog(store),"subscription":billing.test_subscription(store,token),
           "usage":entitlements.usage_status(store,token),"orders":billing.list_orders(store,token),
