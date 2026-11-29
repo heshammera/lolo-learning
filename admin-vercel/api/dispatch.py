@@ -14,11 +14,13 @@ from runtime.admin_backend.admin_identity import AdminStore, FamilyError
 from runtime.admin_backend.cms_drafts import Drafts
 from runtime.admin_backend.hosted_validator import library
 from runtime.admin_backend.source_import import inspect_source, SourceError
+from runtime.admin_backend.ai_curriculum import capabilities as ai_capabilities, generate as ai_generate
 from runtime.admin_backend.source_uploads import handle as handle_source_upload, FIELDS as SOURCE_FIELDS, capabilities as source_capabilities
 
 COOKIE="__Host-lolo_admin_session"
 CSP="default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'; object-src 'none'"
 POST_FIELDS={
+ "/api/draft/ai/generate":{"requestId","prompt","consent"},
  "/api/login":{"email","password","code"}, "/api/logout":set(),
  "/api/draft/source":{"kind","data"}, "/api/draft/read":{"id"}, "/api/draft/check":{"content"},
  "/api/draft/save":{"id","revision","content"},
@@ -26,7 +28,7 @@ POST_FIELDS={
  "/api/draft/history":{"id"}, "/api/draft/rollback":{"id","target","expectedActive"}
 }
 POST_FIELDS.update({"/api/draft/source/"+k:v for k,v in SOURCE_FIELDS.items()})
-GET_PATHS={"/api/draft/source/capabilities","/api/session","/api/library","/api/drafts","/activity-engine.js"}
+GET_PATHS={"/api/draft/ai/capabilities","/api/draft/source/capabilities","/api/session","/api/library","/api/drafts","/activity-engine.js"}
 DISABLED_PREFIX=("/api/family-pilot/","/api/billing/","/api/settings/")
 OTHER_DSNS=("LOLO_DATABASE_URL","LOLO_FAMILY_PILOT_DATABASE_URL","LOLO_BUDGET_DATABASE_URL","LOLO_BILLING_STAGING_DATABASE_URL","LOLO_HOMEWORK_STAGING_DATABASE_URL","DATABASE_URL","POSTGRES_URL")
 
@@ -182,6 +184,8 @@ class handler(BaseHTTPRequestHandler):
             if path=="/activity-engine.js":
                 store.inspect(token,"library:read")
                 return self.reply(200,(ROOT/"activity-engine.js").read_bytes(),"text/javascript; charset=utf-8")
+            if path=="/api/draft/ai/capabilities":return self.reply(200,ai_capabilities(store,token,os.environ))
+            if path=="/api/draft/ai/generate":return self.reply(200,ai_generate(store,token,body,os.environ))
             if path=="/api/draft/source/capabilities":return self.reply(200,source_capabilities(store,token))
             if path=="/api/drafts":return self.reply(200,drafts.list(token))
             if path=="/api/draft/read":return self.reply(200,drafts.read(token,body["id"]))

@@ -1,7 +1,7 @@
 'use strict';
 const $=id=>document.getElementById(id);
 const hosted=document.body.dataset.hosted==='true';
-let draftRows=[],importCandidate=null,sourceBusy=false,sourceEpoch=0,sourceUpload=null,reviewRows=[],reviewMeta=null,sourceQueue=[],sourceQueueVersion=0,sourceMap=null,aiPacketData=null,aiCandidate=null,aiBusy=false;
+let draftRows=[],importCandidate=null,sourceBusy=false,sourceEpoch=0,sourceUpload=null,reviewRows=[],reviewMeta=null,sourceQueue=[],sourceQueueVersion=0,sourceMap=null,aiPacketData=null,aiCandidate=null,aiBusy=false,aiDirectCaps=null,aiAttempted=null;
 const MAX_IMPORT_BYTES=180*1024;
 let entries=[],identity=null,generation=0,draftId=null,draftRevision=0,draftBusy=false,draftBaseline='',draftState='draft',editorReady=false;
 async function api(path,body){
@@ -403,6 +403,7 @@ function clearAiCandidate(){
   aiCandidate=null;$('aiSummary').replaceChildren();$('aiCompared').checked=false;$('aiCompared').disabled=true;$('aiApply').disabled=true;
 }
 function clearAiPacket(){
+  aiDirectCaps=null;aiAttempted=null;$('aiDirect').hidden=true;$('aiConsent').checked=false;$('aiGenerate').disabled=true;
   aiPacketData=null;clearAiCandidate();$('aiPrompt').value='';$('aiPrompt').hidden=true;$('aiDownload').disabled=true;$('aiValidate').disabled=true;
 }
 function refreshAiRefs(){
@@ -439,10 +440,40 @@ $('aiPacket').onclick=()=>{
   aiPacketData={id,target,refs,epoch:sourceEpoch,g:generation,examples:examples.map(e=>e.type)};
   $('aiPrompt').value=prompt;$('aiPrompt').hidden=false;$('aiDownload').disabled=false;$('aiValidate').disabled=false;
   status.textContent='تم تجهيز الطلب محليًا. يمكنك نسخه لخدمة AI تختارها بعد مراجعة الحقوق والخصوصية. لم يُرسل أي نص تلقائيًا.';
+  loadAiDirect(aiPacketData);
 };
 $('aiDownload').onclick=()=>{
   if(!canImport()||!aiPacketCurrent(aiPacketData))return;
   const u=URL.createObjectURL(new Blob([$('aiPrompt').value],{type:'text/plain;charset=utf-8'})),a=document.createElement('a');a.href=u;a.download='lolo-curriculum-request.txt';document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(u),1000);
+};
+async function loadAiDirect(packet){
+  if(identity?.role!=='owner')return;
+  try{
+    const caps=await api('/api/draft/ai/capabilities');
+    if(!aiPacketCurrent(packet)||!caps.enabled)return;
+    aiDirectCaps=caps;$('aiDirect').hidden=false;
+    $('aiDirectInfo').textContent='المحرك: '+caps.model+' — حد '+caps.dailyRequests+' طلبات خلال 24 ساعة، حتى '+caps.maxOutputTokens+' رمز إخراج لكل طلب. قد تُحسب تكلفة حتى عند فشل الطلب.';
+    updateAiDirect();
+  }catch{/* Manual handoff remains available. */}
+}
+function updateAiDirect(){
+  $('aiGenerate').disabled=!aiDirectCaps||!aiPacketCurrent(aiPacketData)||!$('aiConsent').checked||aiBusy||aiAttempted===aiPacketData?.id;
+}
+$('aiConsent').onchange=updateAiDirect;
+$('aiGenerate').onclick=async()=>{
+  const packet=aiPacketData;
+  if(identity?.role!=='owner'||!canImport()||sourceBusy||aiBusy||!aiDirectCaps||!aiPacketCurrent(packet)||!$('aiConsent').checked||aiAttempted===packet.id)return;
+  if(!confirm('إرسال الأجزاء المختارة إلى مزود AI الخارجي؟ قد تُحسب تكلفة ولا توجد إعادة تلقائية.'))return;
+  const status=$('aiStatus');clearAiCandidate();aiAttempted=packet.id;aiBusy=true;updateAiDirect();$('aiValidate').disabled=true;
+  status.textContent='جارٍ التوليد… لا يُحفظ أو يُنشر أي محتوى تلقائيًا.';
+  try{
+    const response=await api('/api/draft/ai/generate',{requestId:packet.id,prompt:$('aiPrompt').value,consent:true});
+    if(!aiPacketCurrent(packet)||!canImport())return;
+    if(typeof response.result!=='string'||response.result.length>250000)throw Error('Invalid response');
+    $('aiResult').value=response.result;
+    status.textContent='وصلت نتيجة التوليد. اضغط فحص النتيجة ثم راجع المحتوى والمراجع.';
+  }catch(e){if(aiPacketCurrent(packet))status.textContent=e.status===429?'بلغت حد الطلبات أو رصيد المزود.':'تعذر إكمال الطلب؛ لا توجد إعادة تلقائية. النقل اليدوي ما زال متاحًا.';}
+  finally{aiBusy=false;$('aiValidate').disabled=!aiPacketCurrent(aiPacketData);updateAiDirect();}
 };
 function validateAiEnvelope(value,packet){
   const obj=x=>x&&typeof x==='object'&&!Array.isArray(x);
@@ -487,7 +518,7 @@ $('aiValidate').onclick=async()=>{
     }
     aiCandidate={packet,raw,content:v.content,references:v.references};$('aiCompared').disabled=false;status.textContent='اجتازت المسودة فحص التوافق. راجع '+v.all.length+' درسًا ومراجعها قبل فتح المحرر.';
   }catch{if(aiPacketCurrent(packet))status.textContent='تعذر فحص النتيجة على الخادم.';}
-  finally{aiBusy=false;$('aiValidate').disabled=!aiPacketCurrent(aiPacketData);}
+  finally{aiBusy=false;$('aiValidate').disabled=!aiPacketCurrent(aiPacketData);updateAiDirect();}
 };
 $('aiCompared').onchange=()=>{$('aiApply').disabled=!aiCandidate||!$('aiCompared').checked||!aiPacketCurrent(aiCandidate.packet);};
 $('aiApply').onclick=()=>{
