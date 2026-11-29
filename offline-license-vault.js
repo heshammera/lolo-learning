@@ -63,7 +63,34 @@
   }
   return Object.freeze({install:(scope,envelope)=>run(scope,envelope,true),check:scope=>run(scope,null,false),deny:(scope,status)=>run(scope,status,false,true)});
  }
- const api=Object.freeze({create});
+ // Synthetic feature decisions only. A fresh verified vault read is required
+ // for every local operation; never cache a previous positive result.
+ function createFeatureGate({client,activeScope=()=>null,enabled=()=>false}={}){
+  const local=new Set(['advanced-review','advanced-tests','full-curricula']);
+  const free=new Set(['local-progress','basic-tests','selected-curricula','basic-review']);
+  let generation=0,busy=false;
+  function invalidate(){generation++;}
+  function same(a,b){return exact(a,['parentId','deviceId','childId'])&&exact(b,['parentId','deviceId','childId'])&&Object.keys(a).every(k=>typeof a[k]==='string'&&uuid.test(a[k])&&a[k]===b[k]);}
+  async function decide(feature){
+   if(free.has(feature))return {allowed:true,testOnly:true,source:'local-basic'};
+   const denied=code=>({allowed:false,testOnly:true,code});
+   if(!local.has(feature))return denied('ONLINE_OR_UNKNOWN');
+   if(busy)return denied('BUSY');
+   busy=true;const g=generation;
+   try{
+    if(enabled()!==true)return denied('TEST_GATE_DISABLED');
+    const current=activeScope();
+    if(!same(current,current))return denied('CONTEXT_REQUIRED');
+    const scope=Object.freeze({...current});
+    const verified=await client.check(scope);
+    if(g!==generation||enabled()!==true||!same(scope,activeScope()))return denied('SCOPE_CHANGED');
+    if(verified?.valid!==true||verified.testOnly!==true||!['plus','family'].includes(verified.planId)||!Array.isArray(verified.features)||!verified.features.includes(feature))return denied(verified?.valid===false&&typeof verified.code==='string'?verified.code:'LICENSE_REQUIRED');
+    return {allowed:true,testOnly:true,source:'verified-local-test',expiresAt:verified.expiresAt};
+   }catch{return denied('LICENSE_UNAVAILABLE');}finally{busy=false;}
+  }
+  return Object.freeze({decide,invalidate});
+ }
+ const api=Object.freeze({create,createFeatureGate});
  if(typeof module!=='undefined'&&module.exports)module.exports=api;
  if(typeof window!=='undefined')window.LoloOfflineLicenseVault=api;
 })();
