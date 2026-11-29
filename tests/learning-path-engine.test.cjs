@@ -77,3 +77,27 @@ test('actual curriculum supports every unit and program without crossing scope',
     }
   }
 });
+
+test('journey distinguishes skipped and current, badges reflect only current program stored completion',()=>{
+  const p=make('curriculum',{skipPreviouslyCompleted:true},new Set(['a']));
+  const result=engine.journey(p,lessons,'1',['a','d','unknown','a']);
+  assert.deepEqual(result.nodes.map(n=>n.state),['skipped','current','next']);
+  assert.equal(result.done,0);assert.equal(result.total,2);assert.equal(result.skipped,1);
+  assert.deepEqual(result.badges.map(b=>b.earned),[true,false,false,false]);
+  const advanced=engine.advance(p,'b');
+  assert.deepEqual(engine.journey(advanced,lessons,'1',['a','b']).nodes.map(n=>n.state),['skipped','done','current']);
+  assert.equal(engine.journey(advanced,lessons,'2',['a','b']),null);
+  const done=engine.advance(advanced,'c');
+  const final=engine.journey(done,lessons,'1',['a','b','c']);
+  assert.equal(final.complete,true);assert.equal(final.completedUnits,2);
+  assert.deepEqual(final.badges.map(b=>b.earned),[true,false,true,true]);
+});
+test('long journey shows a bounded window and does not mutate evidence',()=>{
+  const long=Array.from({length:40},(_,i)=>({id:'l'+i,programId:'p',unitId:'u',title:'Lesson '+i}));
+  let p=engine.build(long,{scope:'curriculum',programId:'p'},new Set(),'v');
+  for(let i=0;i<22;i++)p=engine.advance(p,'l'+i);
+  const previous=JSON.stringify(p),r=engine.journey(p,long,'v',[]);
+  assert.equal(r.nodes.length,7);assert.equal(r.before+r.nodes.length+r.after,40);
+  assert.equal(r.nodes.find(n=>n.state==='current').id,'l22');
+  assert.equal(r.completedCount,0);assert.equal(JSON.stringify(p),previous);
+});

@@ -152,6 +152,12 @@ async function verifyPractice(page){
       for(const b of layout.buttons){assert.ok(b.w>=44&&b.h>=44);assert.ok(b.left>=-1&&b.right<=layout.width+1);}
     }
     await page.setViewportSize({width:390,height:800});
+    await page.locator('#journeyPanel summary').click();
+    assert.equal(await page.locator('#journeySteps [data-state=current]').count(),1);
+    assert.equal(await page.locator('#journeyBadges [data-earned=true]').count(),0);
+    assert.equal(await page.locator('#journeyBadges li').count(),4);
+    assert.equal(await page.evaluate(()=>localStorage.getItem('lolo-learning-path-v1')),saved);
+    await page.locator('#journeyPanel summary').click();
     await verifyHub(page);
     await page.locator('#homeStart').click();
     await verifyPractice(page);
