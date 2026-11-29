@@ -36,6 +36,17 @@ class HostedTests(unittest.TestCase):
             "/api/login?path=login",
         ):
             self.assertEqual(api.route_value(malformed),"")
+    def test_diagnostics_redact_exception_details(self):
+        with self.assertLogs("lolo.admin",level="WARNING") as logs:
+            api.report_failure("database_preflight",RuntimeError("certificate failed: confidential-marker"))
+            api.report_failure("database_preflight",api.FamilyError(503,"Owner enrollment pending."))
+        joined=" ".join(logs.output)
+        self.assertIn("reason=certificate",joined)
+        self.assertIn("reason=owner_missing",joined)
+        self.assertNotIn("confidential-marker",joined)
+        with patch.object(api.LOG,"warning") as log:
+            api.report_failure("authentication",api.FamilyError(401,"Invalid credentials."))
+            log.assert_not_called()
     def test_catalog_and_exact_validator(self):
         entries=library()
         self.assertEqual(len(entries),29)
