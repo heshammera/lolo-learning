@@ -16,7 +16,8 @@ sys.path.insert(0,str(ROOT/"admin-src"))
 from admin_identity import AdminStore,FamilyError
 from cms_drafts import draft_id
 from content_packages import export_active,public_jwk
-from content_catalog_db import verified_envelope,OTHER_DSNS
+from content_catalog_db import verified_envelope
+from export_request import separate_store
 
 def read_request(path):
     with Path(path).open("rb") as f:raw=f.read(4097)
@@ -49,12 +50,7 @@ def load_key(path,key_id,keys):
     return key
 
 def configured_store(env):
-    from psycopg.conninfo import conninfo_to_dict
-    dsn=env.get("LOLO_ADMIN_DATABASE_URL")
-    others=[env.get(k) for k in OTHER_DSNS if k!="LOLO_ADMIN_DATABASE_URL"]
-    others.extend(env.get(k) for k in ("LOLO_CONTENT_CATALOG_DATABASE_URL","LOLO_CONTENT_CATALOG_WRITER_DATABASE_URL"))
-    if not dsn or dsn in others or conninfo_to_dict(dsn).get("sslmode")!="verify-full":raise ValueError("Independent verified-TLS admin database required.")
-    return AdminStore(dsn,env.get("LOLO_ADMIN_ENCRYPTION_KEY"))
+    return separate_store(env)
 
 def sign_requested(store,token,request,key_id,key,keys):
     # Recheck against build-pinned trust before any sequence is allocated.
@@ -99,6 +95,7 @@ def main():
     print("Owner login revokes prior admin sessions, as with normal admin login.")
     if input("Confirm export (type SIGN): ")!="SIGN":raise ValueError("Cancelled.")
     email=input("Owner email: ");password=getpass.getpass("Owner password: ");code=getpass.getpass("Authenticator code: ")
+    if not store.admit_proxy_login():raise FamilyError(429,"Login limit reached.")
     token=store.login(email,password,code)["token"]
     try:
         envelope,meta=sign_requested(store,token,request,key_id,key,keys)

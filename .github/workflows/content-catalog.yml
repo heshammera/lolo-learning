@@ -17,6 +17,8 @@ on:
       - 'tests/test_admin_content_packages.py'
       - 'tests/test_content_catalog_db.py'
       - 'tests/test_content_delivery.py'
+      - 'tests/test_content_release_pipeline.py'
+      - 'tests/content-release-pipeline-browser.cjs'
       - '.github/workflows/content-catalog.yml'
 permissions:
   contents: read
@@ -37,7 +39,19 @@ jobs:
           --health-interval 5s
           --health-timeout 5s
           --health-retries 10
+      admin:
+        image: postgres:16
+        env:
+          POSTGRES_USER: release_admin_test
+          POSTGRES_PASSWORD: disposable-release-admin-only
+          POSTGRES_DB: release_admin_test
+        ports:
+          - 5433:5432
+        options: >-
+          --health-cmd "pg_isready -U release_admin_test -d release_admin_test"
+          --health-interval 5s --health-timeout 5s --health-retries 10
     env:
+      LOLO_TEST_RELEASE_ADMIN_DATABASE_URL: postgresql://release_admin_test:disposable-release-admin-only@127.0.0.1:5433/release_admin_test
       LOLO_TEST_CATALOG_DATABASE_URL: postgresql://catalog_test:disposable-catalog-only@127.0.0.1:5432/catalog_test
     steps:
       - uses: actions/checkout@v7
@@ -51,3 +65,8 @@ jobs:
       - run: python -m unittest discover -s tests -p 'test_content_catalog_db.py' -v
       - run: python -m unittest discover -s tests -p 'test_content_delivery.py' -v
       - run: python -m unittest discover -s tests -p 'test_admin_content_packages.py' -v
+      - name: Approved release through live loopback API and browser storage
+        run: |
+          npm install --prefix "$RUNNER_TEMP/lolo-release-browser" --no-package-lock --no-save playwright@1.56.1
+          "$RUNNER_TEMP/lolo-release-browser/node_modules/.bin/playwright" install --with-deps chromium
+          NODE_PATH="$RUNNER_TEMP/lolo-release-browser/node_modules" python -m unittest discover -s tests -p 'test_content_release_pipeline.py' -v
