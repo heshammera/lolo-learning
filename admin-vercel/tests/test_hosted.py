@@ -7,8 +7,14 @@ from unittest.mock import patch
 ROOT=Path(__file__).resolve().parents[1]
 spec=importlib.util.spec_from_file_location("lolo_hosted_dispatch",ROOT/"api/dispatch.py")
 api=importlib.util.module_from_spec(spec);spec.loader.exec_module(api)
-from hosted_validator import validate,library
+from runtime.admin_backend.hosted_validator import validate,library
 class HostedTests(unittest.TestCase):
+    def test_runtime_packaging(self):
+        self.assertEqual(api.AdminStore.__module__, "runtime.admin_backend.admin_identity")
+        self.assertEqual(api.Drafts.__module__, "runtime.admin_backend.cms_drafts")
+        self.assertFalse((ROOT/"runtime/admin-src").exists())
+        for name in ("admin_identity.py", "cms_drafts.py", "hosted_validator.py", "activity-library.cjs"):
+            self.assertTrue((ROOT/"runtime/admin_backend"/name).is_file())
     def test_disabled_and_routes(self):
         with self.assertRaises(api.FamilyError):api.config({})
         self.assertEqual(api.route_value("/api/dispatch?route=draft%2Fsave"),"/api/draft/save")

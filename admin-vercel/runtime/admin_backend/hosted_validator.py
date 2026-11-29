@@ -1,7 +1,7 @@
 """Execute the canonical data-only validator with no host bindings, in bounded QuickJS."""
 import json
 from pathlib import Path
-from admin_identity import FamilyError
+from .admin_identity import FamilyError
 ROOT=Path(__file__).resolve().parents[1]
 
 def context():
@@ -33,7 +33,7 @@ def library():
         ctx=context()
         ctx.eval((ROOT/"activity-pilot.js").read_text(encoding="utf-8"))
         ctx.eval("var module={exports:{}};function require(p){if(p==='../activity-engine.js')return window.LoloActivities;if(p==='../activity-pilot.js')return window.LoloActivityPilot;throw Error('Denied dependency');}")
-        ctx.eval((ROOT/"admin-src/activity-library.cjs").read_text(encoding="utf-8"))
+        ctx.eval((ROOT/"admin_backend/activity-library.cjs").read_text(encoding="utf-8"))
         result=json.loads(ctx.eval("JSON.stringify({audit:module.exports.audit(),entries:module.exports.query()})"))
         if not result["audit"]["valid"]:raise ValueError()
         return result["entries"]
