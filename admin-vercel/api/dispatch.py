@@ -54,6 +54,22 @@ def report_failure(stage,exc):
     if not isinstance(state,str) or not re.fullmatch(r"[A-Z0-9]{5}",state):state="-"
     LOG.warning("ADMIN_DIAGNOSTIC stage=%s reason=%s type=%s sqlstate=%s",stage,reason,type(exc).__name__,state)
 
+class HostedAdminStore(AdminStore):
+    def connect(self):
+        # The serverless libpq runtime may not have a usable system CA file.
+        # Use the bundled Mozilla trust store for the explicit system setting.
+        # Keep strict hostname and certificate verification on every connection.
+        import certifi
+        import psycopg
+        from psycopg.conninfo import conninfo_to_dict
+        params=conninfo_to_dict(self.dsn)
+        if params.get("sslmode")!="verify-full":
+            raise FamilyError(503,"Verified database TLS required.")
+        options={"connect_timeout":5}
+        if params.get("sslrootcert")=="system":
+            options["sslrootcert"]=certifi.where()
+        return psycopg.connect(self.dsn,**options)
+
 def config(env):
     if env.get("VERCEL_ENV")!="production" or env.get("LOLO_ADMIN_SERVERLESS_ENABLED")!="true":
         raise FamilyError(503,"Admin activation pending.")
@@ -63,7 +79,7 @@ def config(env):
     dsn=env.get("LOLO_ADMIN_DATABASE_URL")
     if not dsn or dsn in [env.get(k) for k in OTHER_DSNS] or not env.get("LOLO_ADMIN_ENCRYPTION_KEY"):
         raise FamilyError(503,"Independent administration database required.")
-    return origin,AdminStore(dsn,env["LOLO_ADMIN_ENCRYPTION_KEY"])
+    return origin,HostedAdminStore(dsn,env["LOLO_ADMIN_ENCRYPTION_KEY"])
 
 def checked_store(store):
     # No migration, credential issuance or app DB fallback in a public request.
