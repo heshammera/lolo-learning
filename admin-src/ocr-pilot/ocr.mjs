@@ -9,9 +9,9 @@ function controls(){
  const ready=!!source&&!busy;
  $('page').disabled=!ready||source.kind!=='pdf';$('preview').disabled=!ready;
  $('read').disabled=!ready||!shown||shown!==Number($('page').value);$('cancel').disabled=!busy;
- $('language').disabled=busy;$('text').disabled=!result||busy;$('compared').disabled=!result||busy;
+ $('language').disabled=busy;$('region').disabled=busy||!shown;$('layout').disabled=busy; $('regionOutline').hidden=!shown;$('regionOutline').dataset.region=$('region').value;$('text').disabled=!result||busy;$('compared').disabled=!result||busy;
  $('save').disabled=!result||busy||!$('compared').checked;$('download').disabled=busy||!rows.size;
- $('count').textContent=rows.size+' صفحة محفوظة مؤقتًا في التقرير';
+ $('count').textContent=rows.size+' منطقة محفوظة مؤقتًا في التقرير';
 }
 function clearResult(){result=null;$('text').value='';$('confidence').textContent='';$('compared').checked=false;}
 async function invalidate(){
@@ -29,8 +29,8 @@ async function reset(){
  $('canvas').width=$('canvas').height=1;controls();
 }
 $('file').onchange=async()=>{
- const file=$('file').files[0];await reset();const g=++epoch;
- if(!file)return;
+ const file=$('file').files[0];$('file').disabled=true;await reset();const g=++epoch;
+ if(!file){$('file').disabled=false;return;}
  busy=true;controls();status('جارٍ فتح الملف…');
  try{
   const ext=file.name.toLowerCase().split('.').pop();
@@ -55,9 +55,14 @@ $('file').onchange=async()=>{
   }
   $('page').max=source.pages;status('تم فتح الملف: '+source.pages+' صفحة. اختر الصفحة واعرضها.');
  }catch(e){if(g===epoch){source=null;status('تعذر فتح الملف: '+(e.message||'خطأ غير معروف'));}}
- finally{if(g===epoch){busy=false;controls();}}
+ finally{$('file').disabled=false;if(g===epoch){busy=false;controls();}}
 };
 $('page').oninput=()=>{shown=0;clearResult();controls();};
+for(const id of ['language','region','layout'])$(id).onchange=()=>{clearResult();controls();};
+function rectangle(canvas,region){
+ const width=canvas.width,height=canvas.height,halfW=Math.floor(width/2),halfH=Math.floor(height/2);
+ switch(region){case 'top':return {left:0,top:0,width,height:halfH};case 'bottom':return {left:0,top:halfH,width,height:height-halfH};case 'left':return {left:0,top:0,width:halfW,height};case 'right':return {left:halfW,top:0,width:width-halfW,height};default:return {left:0,top:0,width,height};}
+}
 $('preview').onclick=async()=>{
  if(!source||busy)return;const number=Number($('page').value);
  if(!Number.isInteger(number)||number<1||number>source.pages){status('رقم صفحة غير صالح.');return;}
@@ -80,7 +85,7 @@ $('preview').onclick=async()=>{
 };
 $('read').onclick=async()=>{
  if(!source||busy||!shown||shown!==Number($('page').value))return;
- const g=++epoch,lang=$('language').value;busy=true;clearResult();controls();setProgress(0);status('جارٍ تجهيز محرك القراءة…');
+ const g=++epoch,lang=$('language').value,region=$('region').value,layout=$('layout').value;busy=true;clearResult();controls();setProgress(0);status('جارٍ تجهيز محرك القراءة…');
  let own=null;
  try{
   own=await window.Tesseract.createWorker(lang.split('+'),1,{
@@ -88,11 +93,15 @@ $('read').onclick=async()=>{
    workerBlobURL:false,cacheMethod:'none',gzip:true,logger:m=>{if(g===epoch){setProgress(m.status==='recognizing text'?35+65*(m.progress||0):Math.min(35,35*(m.progress||0)));}}
   });
   active(g);worker=own;
-  const response=await own.recognize($('canvas'));active(g);
+  await own.setParameters({tessedit_pageseg_mode:layout,preserve_interword_spaces:'1'});active(g);
+  const canvas=$('canvas'),rect=rectangle(canvas,region);
+  const crop=document.createElement('canvas');crop.width=rect.width;crop.height=rect.height;
+  crop.getContext('2d',{alpha:false}).drawImage(canvas,rect.left,rect.top,rect.width,rect.height,0,0,rect.width,rect.height);
+  const response=await own.recognize(crop);active(g);crop.width=crop.height=1;
   const raw=response.data.text||'';
   if(raw.length>MAX_CHARS)throw Error('تجاوز حد النص.');
   const confidence=Number(response.data.confidence);
-  result={ref:'page:'+shown,language:lang,raw,confidence:Number.isFinite(confidence)?confidence:null};
+  result={ref:'page:'+shown+(region==='whole'?'':'/region:'+region),page:shown,region,layout,language:lang,raw,confidence:Number.isFinite(confidence)?confidence:null};
   $('text').value=raw;$('confidence').textContent=result.confidence===null?'درجة الثقة غير متاحة.':'ثقة المحرك التقريبية: '+result.confidence.toFixed(1)+'% — ليست قياسًا لدقة النص.';
   setProgress(100);status(raw.trim()?'تمت القراءة؛ راجع النص وصحح الأخطاء.':'لا يوجد نص مقروء؛ راجع جودة الصورة.');
  }catch(e){if(g===epoch){$('progress').hidden=true;status('تعذرت قراءة الصفحة. جرّب صورة أوضح أو لغة واحدة.');}}
@@ -105,11 +114,11 @@ $('save').onclick=()=>{
  if(busy||!result||!$('compared').checked)return;
  const corrected=$('text').value,other=[...rows.values()].filter(x=>x.ref!==result.ref).reduce((n,x)=>n+x.raw.length+x.corrected.length,0);
  if(other+result.raw.length+corrected.length>MAX_CHARS){status('تجاوز حد التقرير؛ نزّل التقرير الحالي قبل بدء دفعة أخرى.');return;}
- rows.set(result.ref,{...result,corrected,manuallyCompared:true});status('حُفظت الصفحة في التقرير المؤقت فقط.');controls();
+ rows.set(result.ref,{...result,corrected,manuallyCompared:true});status('حُفظت المنطقة في التقرير المؤقت فقط.');controls();
 };
 $('download').onclick=()=>{
  if(!source||!rows.size||busy)return;
- const report={format:1,reviewOnly:true,method:'local-ocr',source,blocks:[...rows.values()].sort((a,b)=>Number(a.ref.split(':')[1])-Number(b.ref.split(':')[1]))};
+ const report={format:1,reviewOnly:true,method:'local-ocr',source,blocks:[...rows.values()].sort((a,b)=>a.page-b.page||a.ref.localeCompare(b.ref))};
  const u=URL.createObjectURL(new Blob([JSON.stringify(report,null,2)],{type:'application/json'})),a=document.createElement('a');a.href=u;a.download='lolo-ocr-review.json';a.click();setTimeout(()=>URL.revokeObjectURL(u),1000);
 };
 controls();
