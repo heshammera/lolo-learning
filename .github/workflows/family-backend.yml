@@ -38,6 +38,8 @@ on:
       - 'homework_assignments.py'
       - 'homework_quiz.py'
       - 'homework_authoring.py'
+      - 'homework_notices.py'
+      - 'tests/test_homework_notices.py'
       - 'tests/test_homework_authoring.py'
       - 'tests/test_homework_quiz.py'
       - 'scripts/assign_homework.py'

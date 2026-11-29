@@ -24,6 +24,8 @@ SHAPES={
     "submit":{"action","childId","assignmentId","confirmed"},
     "assignments":{"action"},
     "childAssignments":{"action","childId"},
+    "homeworkNotices":{"action","childId"},
+    "noticePreferences":{"action","childId","preferences"},
     "openQuiz":{"action","childId","assignmentId"},
     "submitQuiz":{"action","childId","assignmentId","answers","confirmed"},
     "list":{"action","childId"},
@@ -77,6 +79,10 @@ def dispatch(store,body,token):
         store.logout(token)
         return {"ok":True}
     child=body["childId"]
+    if action in ("homeworkNotices","noticePreferences"):
+        import homework_notices
+        if action=="homeworkNotices":return homework_notices.feed(store,token,child)
+        return homework_notices.save_preferences(store,token,child,body["preferences"])
     if action in ("openQuiz","submitQuiz"):
         import homework_quiz
         if action=="openQuiz":return homework_quiz.open_quiz(store,token,child,body["assignmentId"])
