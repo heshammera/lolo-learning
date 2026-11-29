@@ -15,7 +15,8 @@ function renderAssignments(items){
  const open=items.find(a=>!a.closed);if(open)$('assignment').value=open.id;
  showAssignment();
 }
-function clear(){legacyAssignments=[];allocatedMode=false;assignments=[];$('assignmentDetail').textContent='';generation++;controller?.abort();controller=null;busy=false;token='';clearImage();$('password').value='';$('assignment').replaceChildren();$('child').replaceChildren();$('submissions').replaceChildren();$('account').hidden=true;$('login').hidden=false;}
+function clearNotices(){$('noticeList').replaceChildren();$('noticePanel').hidden=true;for(const key of ['Assigned','Deadline','Result'])$('notice'+key).checked=false;}
+function clear(){clearNotices();legacyAssignments=[];allocatedMode=false;assignments=[];$('assignmentDetail').textContent='';generation++;controller?.abort();controller=null;busy=false;token='';clearImage();$('password').value='';$('assignment').replaceChildren();$('child').replaceChildren();$('submissions').replaceChildren();$('account').hidden=true;$('login').hidden=false;}
 function message(text){status.textContent=text;}
 async function call(body){const g=generation;controller=new AbortController();const headers={'Content-Type':'application/json'};if(token)headers.Authorization='Bearer '+token;
  const res=await fetch('/api',{method:'POST',headers,body:JSON.stringify(body),signal:controller.signal,cache:'no-store',credentials:'omit'});
@@ -80,5 +81,28 @@ $('openQuiz').onclick=()=>run(async()=>{
   $('quizQuestions').replaceChildren();$('quizSubmit').hidden=true;$('quizResult').textContent='النتيجة: '+result.result.correct+' / '+result.result.total+' — تدريب تجريبي مستقل.';
  });
 });
-$('assignment').onchange=()=>{clearImage();showAssignment();};$('refresh').onclick=()=>run(refresh);$('child').onchange=()=>{clearImage();renderAssignments([]);$('submissions').replaceChildren();if(!busy)run(refresh);};$('logout').onclick=()=>run(async()=>{try{await call({action:'logout'});}finally{clear();message('تم تسجيل الخروج.');}});window.addEventListener('pagehide',clear);
+async function refreshNotices(){
+ const childId=$('child').value;clearNotices();if(!childId||!allocatedMode)return;
+ const data=await call({action:'homeworkNotices',childId});
+ if(childId!==$('child').value)return;
+ if(data.testOnly!==true||!Array.isArray(data.notices)||data.notices.length>30||!data.preferences)throw Error('إشعارات غير صالحة.');
+ const labels={assigned:'واجب جديد',deadline:'التسليم خلال 24 ساعة',graded:'ظهرت نتيجة التصحيح الآلي',reviewed:'تمت مراجعة الواجب',revision:'طلب المعلم إعادة التسليم'};
+ for(const key of ['Assigned','Deadline','Result'])$('notice'+key).checked=data.preferences[key.toLowerCase()]===true;
+ for(const item of data.notices){
+  if(!Object.hasOwn(labels,item.kind))continue;
+  const row=document.createElement('article'),p=document.createElement('p');p.textContent=labels[item.kind]+' — '+item.title+' · '+new Date(item.at).toLocaleString('ar-EG');row.append(p);$('noticeList').append(row);
+ }
+ if(!data.notices.length)$('noticeList').textContent='لا توجد إشعارات حسب الإعدادات الحالية.';
+ $('noticePanel').hidden=false;
+}
+$('noticeOpen').onclick=()=>run(refreshNotices);
+$('noticeSave').onclick=()=>run(async()=>{
+ const childId=$('child').value;if(!childId||$('noticePanel').hidden)return;
+ const preferences={assigned:$('noticeAssigned').checked,deadline:$('noticeDeadline').checked,result:$('noticeResult').checked};
+ const data=await call({action:'noticePreferences',childId,preferences});
+ if(data.testOnly!==true)throw Error('تعذر حفظ الإعدادات.');
+ if(childId!==$('child').value)return;
+ await refreshNotices();message('تم حفظ تفضيلات الإشعارات لهذا الملف.');
+});
+$('assignment').onchange=()=>{clearImage();showAssignment();};$('refresh').onclick=()=>run(refresh);$('child').onchange=()=>{clearNotices();clearImage();renderAssignments([]);$('submissions').replaceChildren();if(!busy)run(refresh);};$('logout').onclick=()=>run(async()=>{try{await call({action:'logout'});}finally{clear();message('تم تسجيل الخروج.');}});window.addEventListener('pagehide',clear);document.addEventListener('visibilitychange',()=>{if(document.hidden)clear();});
 })();
