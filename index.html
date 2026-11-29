@@ -365,7 +365,7 @@ html.lolo-background *::before,html.lolo-background *::after{animation-play-stat
     </div>
   </section>
   <dialog id="activityHub" class="practice-dialog" aria-labelledby="hubTitle"><div class="practice-head"><div><small>LOLO · تدريب على الجهاز</small><h2 id="hubTitle">عالم الأنشطة</h2></div><button id="hubClose" type="button" aria-label="إغلاق عالم الأنشطة">×</button></div><p class="practice-help">اختاري لعبة أو تدريبًا. هذه أمثلة تدريبية مستقلة، ليست منهجًا معتمدًا ولا تغيّر درجاتك أو خطة تعلمك.</p><label for="hubFilter">نوع النشاط</label><select id="hubFilter"><option value="all">كل الأنشطة</option><option value="questions">أسئلة وتحديات</option><option value="interaction">ترتيب وتوصيل</option><option value="math">الرياضيات</option><option value="science">العلوم</option><option value="games">الألعاب</option><option value="art">الرسم والكتابة</option><option value="language">اللغة والقصص</option></select><p id="hubCount" role="status"></p><div id="hubCatalog"></div><section id="hubPlay" hidden><h3 id="hubActivityTitle" tabindex="-1"></h3><div id="hubBody"></div><p id="hubNotice" role="status"></p><button id="hubAgain" type="button" class="practice-action">إعادة النشاط</button><button id="hubBack" type="button" class="practice-back">اختيار نشاط آخر</button></section></dialog><dialog id="extraPractice" aria-labelledby="extraPracticeTitle" class="practice-dialog"><div class="practice-head"><div><small>LOLO · منهج إضافي</small><h2 id="extraPracticeTitle">نتدرّب سوا</h2></div><button type="button" id="extraPracticeClose" aria-label="إغلاق التدريب">×</button></div><p id="extraPracticeProgress" role="status"></p><p id="extraPracticeGoal"></p><p id="extraPracticeSaved" role="status"></p><div id="extraPracticeBody"></div><button id="extraPracticeNext" type="button" class="practice-action" hidden>التالي</button><button id="extraPracticeBack" type="button" class="practice-back">العودة إلى لولو</button></dialog><dialog id="offlinePractice" aria-labelledby="practiceTitle" class="practice-dialog"><div class="practice-head"><div><small>LOLO · تدريب محلي</small><h2 id="practiceTitle">نتدرّب سوا</h2></div><button type="button" id="practiceClose" aria-label="إغلاق التدريب">×</button></div><p id="practiceGoal"></p><p class="practice-help">بصي على الصور والكلمات، واضغطي على أي بطاقة عشان تعرفي معناها. التدريب ده مش اختبار إتقان.</p><div id="practiceWords" class="practice-words"></div><div id="practiceCards" class="practice-cards"></div><p id="practiceFeedback" role="status"></p><button class="practice-action" id="practiceQuiz" type="button" hidden>⭐ تحدّي الفهم بالصور</button><button class="practice-action" id="practiceAdaptive" type="button" hidden>🧩 تحدّي متدرّج</button><button class="practice-action" id="practiceTrace" type="button">✍️ تدريب الكتابة باللمس</button><button class="practice-back" id="practiceBack" type="button">العودة إلى لولو</button></dialog>
-  <dialog id="visualQuiz" class="practice-dialog" aria-labelledby="visualQuizTitle"><div class="practice-head"><div><small>LOLO · تحدّي الفهم</small><h2 id="visualQuizTitle">تحدّي صغير</h2></div><button id="visualQuizClose" type="button" aria-label="إغلاق">×</button></div><p id="visualQuizProgress" role="status"></p><p id="visualQuizPrompt"></p><div id="visualQuizPicture" dir="auto"></div><div id="visualQuizOptions" class="practice-words"></div><p id="visualQuizFeedback" aria-live="polite"></p><button id="visualQuizNext" type="button" class="practice-action" hidden>التالي</button><button id="visualQuizDone" class="practice-back" type="button" hidden>العودة إلى لولو</button></dialog>
+  <dialog id="visualQuiz" class="practice-dialog" aria-labelledby="visualQuizTitle"><div class="practice-head"><div><small>LOLO · تحدّي الفهم</small><h2 id="visualQuizTitle">تحدّي صغير</h2></div><button id="visualQuizClose" type="button" aria-label="إغلاق">×</button></div><p id="visualQuizProgress" role="status"></p><div id="visualQuizSteps" role="group" aria-label="تقدم التحدي"></div><p id="visualQuizPrompt" tabindex="-1"></p><div id="visualQuizPicture" dir="auto"></div><div id="visualQuizOptions" class="practice-words"></div><p id="visualQuizFeedback" aria-live="polite"></p><button id="visualQuizNext" type="button" class="practice-action" hidden>التالي</button><button id="visualQuizDone" class="practice-back" type="button" hidden>العودة إلى لولو</button></dialog>
   <section class="trace-sheet" id="traceSheet" role="dialog" aria-modal="true" aria-labelledby="traceTitle" aria-hidden="true">
     <div class="trace-box">
       <header class="trace-head"><div><h2 id="traceTitle">✍️ نكتب ونتعلّم</h2><div id="traceCount">اختبار كتابة باللمس</div></div><button id="traceClose" type="button" aria-label="إغلاق">✕</button></header>
@@ -475,6 +475,26 @@ html.lolo-background *::before,html.lolo-background *::after{animation-play-stat
 #lessonChoices>.lesson-choice[hidden]{display:none!important}
 @media(max-width:440px){.curriculum-tiles{grid-template-columns:minmax(0,1fr)}}
 @media(prefers-reduced-motion:reduce){.curriculum-tile{animation:none!important;transition:none!important;transform:none!important}}
+</style>
+<style>
+#visualQuizSteps{display:flex;flex-wrap:wrap;justify-content:center;gap:8px;margin:8px 0}
+.visual-step{display:grid;place-items:center;width:36px;height:36px;border-radius:13px;border:1px solid #ded4ef;background:#f4effa;color:#604c83;font-size:14px;font-weight:800}
+.visual-step[data-state=done]{background:#dcf4e6;color:#236044;border-color:#b6e2c7}
+.visual-step[data-state=current]{background:#7350b2;color:#fff;border-color:#7350b2}
+#visualQuizPrompt{font-size:clamp(17px,5vw,22px);font-weight:800;line-height:1.5;overflow-wrap:anywhere}
+#visualQuizPrompt:focus-visible{outline:2px solid #6745b8;outline-offset:4px}
+#visualQuizFeedback{padding:12px;border-radius:16px;font-weight:700;line-height:1.6;overflow-wrap:anywhere}
+#visualQuizFeedback[hidden]{display:none!important}
+#visualQuizFeedback[data-result=correct]{background:#e5f7eb;color:#245f40}
+#visualQuizFeedback[data-result=practice]{background:#fff3d8;color:#6b4d16}
+#visualQuizFeedback[data-result=finished]{background:#eee6ff;color:#4f347c}
+#visualQuizOptions button.correct:disabled{opacity:1;background:#dcf4e6;color:#245f40;border:2px solid #72ba90}
+#visualQuizOptions button.incorrect:disabled{opacity:1;background:#fff3d8;color:#6b4d16;border:2px solid #d4ac5e}
+@keyframes lolo-response-pop{0%{opacity:.75;translate:0 3px}60%{opacity:1;translate:0 -2px}100%{opacity:1;translate:0 0}}
+#sessionFeedback.response-pop,#visualQuizFeedback.response-pop{animation:lolo-response-pop .32s ease-out}
+#buddy.response-pop[data-response=correct] .buddy-brand-image{animation:lolo-response-pop .35s ease-out}
+@media(prefers-reduced-motion:reduce){#sessionFeedback.response-pop,#visualQuizFeedback.response-pop,#buddy.response-pop .buddy-brand-image{animation:none!important}}
+.lolo-background .response-pop,.lolo-background #buddy.response-pop .buddy-brand-image{animation:none!important}
 </style>
 <noscript><style>#loloBoot{display:none!important}</style><p>يحتاج لولو إلى تشغيل JavaScript.</p></noscript>
 <script src="/storage.js"></script>

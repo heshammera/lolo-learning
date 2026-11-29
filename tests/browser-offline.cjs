@@ -66,23 +66,36 @@ async function verifyPractice(page){
   await page.locator('#practiceQuiz').click();
   await page.locator('#visualQuiz[open]').waitFor();
   for(let i=0;i<3;i++){
+    assert.equal(await page.locator('#visualQuizSteps .visual-step').count(),3);
+    assert.equal(await page.locator('#visualQuizSteps [data-state=done]').count(),i);
+    assert.equal(await page.locator('#visualQuizFeedback').isVisible(),false);
     await page.locator('#visualQuizOptions button').first().click();
+    assert.equal(await page.locator('#visualQuizOptions button.correct').count(),1);
+    assert.ok(await page.locator('#visualQuizFeedback').isVisible());
+    assert.equal(await page.locator('#visualQuizSteps [data-state=done]').count(),i+1);
+    assert.equal(await page.evaluate(()=>document.activeElement.id),'visualQuizNext');
     await page.locator('#visualQuizNext').click();
   }
+  assert.equal(await page.locator('#visualQuizSteps [data-state=done]').count(),3);
   assert.match(await page.locator('#visualQuizPrompt').textContent(),/من 3/);
   const saved=await page.evaluate(()=>JSON.parse(localStorage.getItem('lolo-visual-assessment-v1')));
   assert.equal(saved['hello-1'].length,1);
   assert.equal(saved['hello-1'][0].total,3);
   assert.equal(await page.evaluate(()=>JSON.parse(localStorage.getItem('lolo-mastered')||'[]').length),0);
   await page.locator('#visualQuizDone').click();
+  await page.waitForFunction(()=>document.getElementById('visualQuizSteps').childElementCount===0);
+  await page.emulateMedia({reducedMotion:'reduce'});
   await page.locator('#homePractice').click();
   await page.locator('#practiceAdaptive').click();
   await page.locator('#visualQuiz[open]').waitFor();
   for(let i=0;i<5;i++){
     assert.match(await page.locator('#visualQuizProgress').textContent(),new RegExp('من 5'));
+    assert.equal(await page.locator('#visualQuizSteps .visual-step').count(),5);
     await page.locator('#visualQuizOptions button').first().click();
+    assert.equal(await page.locator('#visualQuizFeedback').evaluate(n=>getComputedStyle(n).animationName),'none');
     await page.locator('#visualQuizNext').click();
   }
+  await page.emulateMedia({reducedMotion:'no-preference'});
   const adaptive=await page.evaluate(()=>JSON.parse(localStorage.getItem('lolo-visual-assessment-v1'))['hello-1']);
   assert.equal(adaptive.length,2);assert.equal(adaptive[1].mode,'adaptive');assert.equal(adaptive[1].total,5);
   assert.equal(new Set(adaptive[1].answers.map(a=>a.questionId)).size,5);
