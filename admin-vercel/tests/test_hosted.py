@@ -47,6 +47,20 @@ class HostedTests(unittest.TestCase):
         with patch.object(api.LOG,"warning") as log:
             api.report_failure("authentication",api.FamilyError(401,"Invalid credentials."))
             log.assert_not_called()
+    def test_hosted_tls_bundle_and_policy(self):
+        import certifi
+        from cryptography.fernet import Fernet
+        key=Fernet.generate_key()
+        dsn="host=admin.example.test dbname=fixture sslmode=verify-full sslrootcert=system"
+        store=api.HostedAdminStore(dsn,key)
+        self.assertTrue(Path(certifi.where()).is_file())
+        with patch("psycopg.connect") as connect:
+            store.connect()
+            connect.assert_called_once_with(dsn,connect_timeout=5,sslrootcert=certifi.where())
+        with patch("psycopg.connect") as connect:
+            bad=api.HostedAdminStore("host=admin.example.test sslmode=require",key)
+            with self.assertRaises(api.FamilyError):bad.connect()
+            connect.assert_not_called()
     def test_catalog_and_exact_validator(self):
         entries=library()
         self.assertEqual(len(entries),29)
