@@ -333,8 +333,10 @@ html.lolo-background *::before,html.lolo-background *::after{animation-play-stat
           <div class="lesson-picker">
             <label for="gradeSelect">الصف الدراسي</label><select id="gradeSelect"></select>
             <label for="trackSelect">المنهج</label><select id="trackSelect"></select>
+            <div id="curriculumCards" class="curriculum-tiles" role="group" aria-label="بطاقات المناهج المتاحة"></div>
+            <p class="picker-hint">استعرضي المنهج والوحدات، ثم احفظي خطة التعلم أو اختاري درسًا. الاستعراض وحده لا يغيّر خطة الطفل.</p>
             <div class="picker-tabs" role="tablist" aria-label="الدروس والاختبارات"><button id="lessonTab" type="button" role="tab" aria-selected="true">📚 الدروس</button><button id="testsTab" type="button" role="tab" aria-selected="false">📝 الاختبارات</button></div>
-            <section id="lessonPanel" role="tabpanel"><div class="parent-settings-group"><h3>طريقة التعلم</h3><label for="pathScope">اختاري نطاق الخطة</label><select id="pathScope"><option value="lesson">درس واحد</option><option value="unit">وحدة كاملة</option><option value="curriculum">المنهج بالكامل</option></select><label id="pathSkipLabel" class="setting-check" hidden><input id="pathSkipCompleted" type="checkbox"> تخطي الدروس المكتملة سابقًا</label><p id="pathPreview" aria-live="polite"></p><button id="pathApply" type="button" class="dashboard-start" hidden>حفظ خطة التعلم</button></div><label for="unitSelect">جزء المنهج</label><select id="unitSelect"></select><div class="unit-summary" id="unitSummary"></div><div class="lesson-choices" id="lessonChoices" aria-label="دروس الجزء المختار"></div><p class="lesson-note">✅ تم · 🌱 لسه. اختاري الدرس ثم ابدئي من الشاشة الرئيسية.</p></section>
+            <section id="lessonPanel" role="tabpanel"><div class="parent-settings-group"><h3>طريقة التعلم</h3><label for="pathScope">اختاري نطاق الخطة</label><select id="pathScope"><option value="lesson">درس واحد</option><option value="unit">وحدة كاملة</option><option value="curriculum">المنهج بالكامل</option></select><label id="pathSkipLabel" class="setting-check" hidden><input id="pathSkipCompleted" type="checkbox"> تخطي الدروس المكتملة سابقًا</label><p id="pathPreview" aria-live="polite"></p><button id="pathApply" type="button" class="dashboard-start" hidden>حفظ خطة التعلم</button></div><label for="unitSelect">جزء المنهج</label><select id="unitSelect"></select><div id="unitCards" class="curriculum-tiles unit-tiles" role="group" aria-label="بطاقات وحدات المنهج"></div><div class="unit-summary" id="unitSummary"></div><div class="lesson-filter-box"><label for="lessonSearch">ابحثي في دروس الوحدة</label><input id="lessonSearch" type="search" maxlength="120" placeholder="اسم الدرس أو موضوعه" autocomplete="off"><label for="lessonFilter">حالة الدرس</label><select id="lessonFilter"><option value="all">كل الدروس</option><option value="remaining">لم تكتمل بعد</option><option value="completed">مكتملة</option></select><button id="lessonFilterClear" type="button">إلغاء التصفية</button><p id="lessonFilterStatus" role="status" aria-live="polite"></p></div><div class="lesson-choices" id="lessonChoices" aria-label="دروس الجزء المختار"></div><p class="lesson-note">✅ تم · 🌱 لسه. اختاري الدرس ثم ابدئي من الشاشة الرئيسية.</p></section>
             <section id="testsPanel" role="tabpanel" hidden><p class="lesson-note">اختبارات كل أجزاء المنهج المختار، مجمّعة حسب الجزء. كل اختبار يخص درسه.</p><div id="writingPath"></div><div id="programTests" class="program-tests"></div></section>
           </div>
           <p id="parentProgress"></p>
@@ -456,6 +458,24 @@ html.lolo-background *::before,html.lolo-background *::after{animation-play-stat
  window.LoloBoot=Object.freeze({stage,finish,fail});
 })();
 </script>
+<style>
+.curriculum-tiles{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin:8px 0 12px}
+.curriculum-tile{min-width:0;width:100%;min-height:78px;display:flex;align-items:center;gap:9px;text-align:start;padding:10px;border:1px solid #e4d9f4;border-radius:16px;background:#fff;color:#46346a;box-shadow:0 2px 9px #47306a0a;transition:background .18s,border-color .18s,transform .18s}
+.curriculum-tile[aria-pressed=true]{border:2px solid #7352b6;background:#f0e8ff;padding:9px}
+.curriculum-tile:active{transform:scale(.98)}
+.curriculum-tile-icon{flex:0 0 34px;height:34px;display:grid;place-items:center;background:#e9dffc;border-radius:12px;font-size:20px;color:#4d337c;font-weight:800}
+.curriculum-tile-copy{flex:1;min-width:0;display:grid;gap:4px;overflow-wrap:anywhere}
+.curriculum-tile-copy strong{font-size:14px;line-height:1.4}.curriculum-tile-copy small{font-size:12px;line-height:1.45;color:#645578}
+.curriculum-tile-mark{flex:0 0 14px;color:#5d389a;font-weight:900}.picker-hint{font-size:12px;color:#655678;line-height:1.6}
+.unit-tiles .curriculum-tile{min-height:72px}.unit-tiles .curriculum-tile-icon{font-size:14px}
+.lesson-filter-box{display:grid;grid-template-columns:minmax(0,1fr);gap:6px;background:#f1edf8;border:1px solid #e5dcf1;border-radius:16px;padding:12px;margin:10px 0}
+.lesson-filter-box input,.lesson-filter-box select,.lesson-filter-box button{width:100%;min-width:0;min-height:44px;border:1px solid #cdbce6;border-radius:11px;padding:8px;font:inherit;background:#fff;color:#473369;box-sizing:border-box}
+.lesson-filter-box input:focus-visible{outline:3px solid #6745b8;outline-offset:2px}
+.lesson-filter-box p{margin:0;color:#594778;font-size:12px;line-height:1.6}
+#lessonChoices>.lesson-choice[hidden]{display:none!important}
+@media(max-width:440px){.curriculum-tiles{grid-template-columns:minmax(0,1fr)}}
+@media(prefers-reduced-motion:reduce){.curriculum-tile{animation:none!important;transition:none!important;transform:none!important}}
+</style>
 <noscript><style>#loloBoot{display:none!important}</style><p>يحتاج لولو إلى تشغيل JavaScript.</p></noscript>
 <script src="/storage.js"></script>
   <script src="/assessment-engine.js"></script>

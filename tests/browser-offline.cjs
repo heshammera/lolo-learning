@@ -148,6 +148,37 @@ async function verifyPractice(page){
     await page.locator('#parentGateSetupConfirm').fill('638294');
     await page.locator('#parentGateSetup button[type="submit"]').click();
     await page.locator('#parentGateRecoveryDone').click();
+    await page.locator('#parentLessonsTab').click();
+    await page.locator('#curriculumCards button[aria-pressed="true"]').waitFor();
+    const planBeforePicker=await page.evaluate(()=>window.LoloStorage.get('lolo-learning-path-v1'));
+    assert.equal(await page.locator('#curriculumCards button[aria-pressed="true"]').getAttribute('data-picker-id'),await page.locator('#trackSelect').inputValue());
+    const unitCards=page.locator('#unitCards button');
+    assert.ok(await unitCards.count()>1);
+    const chosenUnit=await unitCards.nth(1).getAttribute('data-picker-id');await unitCards.nth(1).click();
+    assert.equal(await page.locator('#unitSelect').inputValue(),chosenUnit);
+    assert.equal(await page.locator('#unitCards button[aria-pressed="true"]').count(),1);
+    await page.locator('#lessonSearch').fill('no-such-lesson-987654');
+    assert.equal(await page.locator('#lessonChoices .lesson-choice:visible').count(),0);
+    assert.match(await page.locator('#lessonFilterStatus').textContent(),/عرض 0/);
+    await page.locator('#lessonFilterClear').click();
+    assert.ok(await page.locator('#lessonChoices .lesson-choice:visible').count()>0);
+    await page.locator('#lessonFilter').selectOption('completed');
+    assert.equal(await page.locator('#lessonChoices .lesson-choice:visible').count(),0);
+    await page.locator('#lessonFilter').selectOption('remaining');
+    assert.ok(await page.locator('#lessonChoices .lesson-choice:visible').count()>0);
+    for(const width of [320,390,768]){
+      await page.setViewportSize({width,height:800});
+      assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=document.documentElement.clientWidth+1));
+      const sizes=await page.locator('#unitCards button').evaluateAll(nodes=>nodes.map(n=>n.getBoundingClientRect().height));
+      assert.ok(sizes.every(h=>h>=44));
+    }
+    await page.setViewportSize({width:390,height:800});
+    await page.emulateMedia({reducedMotion:'reduce'});
+    assert.equal(await page.locator('#unitCards button').first().evaluate(n=>getComputedStyle(n).transitionDuration),'0s');
+    await page.emulateMedia({reducedMotion:'no-preference'});
+    assert.equal(await page.evaluate(()=>window.LoloStorage.get('lolo-learning-path-v1')),planBeforePicker);
+    await page.locator('#unitCards button').first().click();
+    await page.locator('#lessonFilterClear').click();
     await page.locator('#parentSettingsTab').click();
     await page.locator('#parentQuickNav [data-parent-jump="parentProgressGroup"]').click();
     assert.equal(await page.evaluate(()=>document.activeElement.closest('section')?.id),'parentProgressGroup');
