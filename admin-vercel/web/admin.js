@@ -1,5 +1,7 @@
 'use strict';
 const $=id=>document.getElementById(id);
+const hosted=document.body.dataset.hosted==='true';
+let draftRows=[];
 let entries=[],identity=null,generation=0,draftId=null,draftRevision=0,draftBusy=false,draftBaseline='',draftState='draft',editorReady=false;
 async function api(path,body){
   const options={credentials:'same-origin',cache:'no-store',redirect:'error'};
@@ -49,7 +51,7 @@ async function loadEngine(){
   await new Promise((resolve,reject)=>{const script=document.createElement('script');script.src='/activity-engine.js';script.onload=resolve;script.onerror=reject;document.head.append(script);});
 }
 function clearDrafts(){
-  editorReady=false;
+  editorReady=false;draftRows=[];$('cmsOverview').hidden=true;$('draftSearch').value='';$('draftFilter').value='';$('draftCount').textContent='';for(const id of ['cmsCount','cmsReviewCount','cmsPublishedCount'])$(id).textContent='—';
   draftId=null;draftRevision=0;$('drafts').hidden=true;$('draftNav').hidden=true;$('draftEditor').hidden=true;
   $('draftList').replaceChildren();$('draftJson').value='';draftBaseline='';draftState='draft';$('workflowActions').replaceChildren();$('releaseHistory').replaceChildren();$('workflowState').textContent='';$('visualEditor').replaceChildren();$('draftPreview').hidden=true;$('draftSample').replaceChildren();$('draftStatus').textContent='';
 }
@@ -144,16 +146,34 @@ function setDraft(data){
   $('draftJson').value=JSON.stringify(data?.content||{schemaVersion:1,subjectId:'science',gradeId:'grade-1',title:'مسودة علوم',units:[{id:'unit-1',title:'النباتات',lessons:[{id:'lesson-1',title:'احتياجات النبات',goal:'التعرف على احتياجات النبات',activities:[{id:'activity-1',type:'true-false',version:1,prompt:'النبات يحتاج الماء.',config:{answer:true}}]}]}]},null,2);
   draftBaseline=$('draftJson').value;renderEditor();
 }
+function renderDraftList(){
+  const query=$('draftSearch').value.trim().normalize('NFKC').toLocaleLowerCase('ar');
+  const filter=$('draftFilter').value;
+  const rows=draftRows.filter(d=>(!filter||d.status===filter)&&(!query||d.title.normalize('NFKC').toLocaleLowerCase('ar').includes(query)));
+  $('draftList').replaceChildren();
+  $('draftCount').textContent=rows.length+' من '+draftRows.length+' منهج في القائمة';
+  for(const d of rows){
+    const btn=document.createElement('button');btn.type='button';btn.className='draft-list-item';
+    const title=document.createElement('strong');title.textContent=d.title;
+    const info=document.createElement('span');info.className='muted';info.textContent=(workflowLabels[d.status]||'غير محدد')+' · مراجعة '+d.revision;
+    btn.append(title,info);
+    btn.onclick=async()=>{const current=generation;try{if($('draftEditor').hidden||draftBusy||!confirmDiscard())return;draftBusy=true;try{const item=await api('/api/draft/read',{id:d.id});if(current===generation){draftBusy=false;setDraft(item);$('draftEditor').scrollIntoView({block:'start'});}}finally{draftBusy=false;}}catch{$('draftStatus').textContent='تعذر فتح المسودة.';}};
+    $('draftList').append(btn);
+  }
+  if(!rows.length){const p=document.createElement('p');p.className='muted';p.textContent=draftRows.length?'لا توجد نتائج مطابقة.':'لا توجد مناهج محفوظة بعد. يمكنك إنشاء مسودة جديدة.';$('draftList').append(p);}
+}
 async function loadDrafts(){
   const g=generation;
   const data=await api('/api/drafts');if(g!==generation)return;
-  $('draftList').replaceChildren();
-  for(const d of data.drafts){
-    const btn=document.createElement('button');btn.textContent=d.title+' · v'+d.revision+' · '+(d.status||'draft');
-    btn.onclick=async()=>{const current=generation;try{if($('draftEditor').hidden||draftBusy||!confirmDiscard())return;draftBusy=true;try{const item=await api('/api/draft/read',{id:d.id});if(current===generation){draftBusy=false;setDraft(item);}}finally{draftBusy=false;}}catch{$('draftStatus').textContent='تعذر فتح المسودة.';}};
-    $('draftList').append(btn);
-  }
+  draftRows=data.drafts;
+  $('cmsCount').textContent=draftRows.length;
+  $('cmsReviewCount').textContent=draftRows.filter(d=>d.status==='review').length;
+  $('cmsPublishedCount').textContent=draftRows.filter(d=>d.status==='published').length;
+  $('cmsOverview').hidden=false;$('hostedNotice').hidden=!hosted;
+  renderDraftList();
 }
+$('draftSearch').oninput=renderDraftList;$('draftFilter').onchange=renderDraftList;
+$('openCms').onclick=()=>$('drafts').scrollIntoView({block:'start'});
 $('draftNav').onclick=()=>$('drafts').scrollIntoView({block:'start'});
 $('newDraft').onclick=()=>{if(!editorReady||draftBusy||!identity?.permissions.includes('curriculum:edit')||!confirmDiscard())return;setDraft(null);$('draftStatus').textContent='مسودة جديدة غير محفوظة.';};
 async function draftAction(save){
@@ -290,9 +310,9 @@ async function refresh(){
     $('preview').hidden=true;$('sample').replaceChildren();
     identity=current;$('login').hidden=true;$('workspace').hidden=false;$('logout').hidden=false;$('message').textContent='';
     $('role').textContent='ROLE / '+current.role;
-    clearFamilyPilot();$('familyPilotPanel').hidden=!current.permissions.includes('family:manage');$('familyPilotNav').hidden=$('familyPilotPanel').hidden;
-    clearBilling();$('billingPanel').hidden=!current.permissions.includes('billing:manage');$('billingNav').hidden=$('billingPanel').hidden;
-  $('remoteConfigPanel').hidden=!identity?.permissions.includes('settings:manage');
+    clearFamilyPilot();$('familyPilotPanel').hidden=hosted||!current.permissions.includes('family:manage');$('familyPilotNav').hidden=$('familyPilotPanel').hidden;
+    clearBilling();$('billingPanel').hidden=hosted||!current.permissions.includes('billing:manage');$('billingNav').hidden=$('billingPanel').hidden;
+  $('remoteConfigPanel').hidden=hosted||!identity?.permissions.includes('settings:manage');
     const canRead=current.permissions.includes('curriculum:read'),canEdit=current.permissions.includes('curriculum:edit');
     $('drafts').hidden=!canRead;$('draftNav').hidden=!canRead;$('draftEditor').hidden=true;$('draftJson').readOnly=!canEdit;$('newDraft').hidden=!canEdit;$('checkDraft').hidden=!canEdit;$('saveDraft').hidden=!canEdit;
     if(!canRead)clearDrafts();
@@ -312,7 +332,7 @@ async function refresh(){
 $('loginForm').addEventListener('submit',async e=>{
   e.preventDefault();const btn=e.currentTarget.querySelector('button');btn.disabled=true;
   const data={email:$('email').value,password:$('password').value,code:$('code').value};$('password').value='';$('code').value='';
-  try{await api('/api/login',data);await refresh();}catch(e){clear(e.status===429?'محاولات كثيرة، حاول لاحقًا.':'تعذر تسجيل الدخول. راجع البيانات ورمز التحقق.');}finally{btn.disabled=false;}
+  try{await api('/api/login',data);await refresh();}catch(e){clear(e.status===429?'محاولات كثيرة، حاول لاحقًا.':e.status>=500?'خدمة الإدارة غير متاحة مؤقتًا. لا تغيّر بيانات الدخول.':'تعذر تسجيل الدخول. راجع البيانات ورمز التحقق.');}finally{btn.disabled=false;}
 });
 $('logout').onclick=async()=>{try{await api('/api/logout',{});clear('تم تسجيل الخروج.');}catch{clear('تعذر تأكيد إلغاء الجلسة على الخادم. أغلق المتصفح وحاول عند عودة الخدمة.');}};
 $('libraryNav').onclick=()=>$('library').scrollIntoView({block:'start'});
