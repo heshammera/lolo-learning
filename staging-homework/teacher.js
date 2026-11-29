@@ -13,14 +13,24 @@ $('review').onsubmit=e=>{e.preventDefault();run(async()=>{if(!selected)throw Err
 function addQuestion(){
  const root=$('authorQuestions');if(root.children.length>=5)return;
  const row=document.createElement('article'),kind=document.createElement('select'),prompt=document.createElement('input'),fields=document.createElement('div');
- for(const [v,t] of [['choice','اختيار من متعدد'],['true-false','صح أو خطأ'],['numeric','إجابة رقمية']])kind.append(new Option(t,v));
+ for(const [v,t] of [['choice','اختيار من متعدد'],['true-false','صح أو خطأ'],['numeric','إجابة رقمية'],['multi-choice','اختيار أكثر من إجابة'],['sequence','ترتيب'],['match','توصيل'],['classify','تصنيف'],['fill-blank','أكمل الفراغ']])kind.append(new Option(t,v));
  prompt.placeholder='نص السؤال';prompt.maxLength=200;prompt.required=true;
  const input=(p)=>{const e=document.createElement('input');e.placeholder=p;e.required=true;e.maxLength=120;return e;};
  function render(){
   fields.replaceChildren();
   if(kind.value==='choice'){fields.append(input('الاختيار الأول'),input('الاختيار الثاني'));const answer=document.createElement('select');answer.append(new Option('الأول صحيح','a'),new Option('الثاني صحيح','b'));fields.append(answer);}
   else if(kind.value==='true-false'){const answer=document.createElement('select');answer.append(new Option('صح','true'),new Option('خطأ','false'));fields.append(answer);}
-  else{const answer=input('الإجابة الصحيحة');answer.type='number';answer.min=-1000000;answer.max=1000000;answer.step=1;fields.append(answer);}
+  else if(kind.value==='numeric'){const answer=input('الإجابة الصحيحة');answer.type='number';answer.min=-1000000;answer.max=1000000;answer.step=1;fields.append(answer);}
+  else if(kind.value==='fill-blank'){fields.append(input('الإجابة المقبولة'));}
+  else if(kind.value==='multi-choice'){
+   for(let i=0;i<3;i++)fields.append(input('اختيار '+(i+1)));
+   for(let i=0;i<3;i++){const label=document.createElement('label'),check=document.createElement('input');check.type='checkbox';label.append(check,document.createTextNode('الاختيار '+(i+1)+' صحيح'));fields.append(label);}
+  }else if(kind.value==='sequence'){for(let i=0;i<3;i++)fields.append(input('العنصر في الترتيب الصحيح '+(i+1)));}
+  else if(kind.value==='match'){for(let i=0;i<3;i++){fields.append(input('عنصر '+(i+1)),input('المقابل الصحيح '+(i+1)));}}
+  else if(kind.value==='classify'){
+   fields.append(input('المجموعة الأولى'),input('المجموعة الثانية'));
+   for(let i=0;i<3;i++){const group=document.createElement('select');group.append(new Option('المجموعة الأولى','g1'),new Option('المجموعة الثانية','g2'));fields.append(input('عنصر '+(i+1)),group);}
+  }
  }
  kind.onchange=render;render();
  const remove=document.createElement('button');remove.type='button';remove.textContent='حذف السؤال';remove.onclick=()=>{if(root.children.length>1)row.remove();};
@@ -37,7 +47,23 @@ $('authorAdd').onclick=addQuestion;
 $('authorForm').onsubmit=e=>{e.preventDefault();run(async()=>{
  const items=Array.from($('authorQuestions').children,(row,i)=>{
   const [kind,prompt,fields]=row.children;const f=fields.children;
-  const config=kind.value==='choice'?{options:[{id:'a',label:f[0].value.trim()},{id:'b',label:f[1].value.trim()}],answer:f[2].value}:kind.value==='true-false'?{answer:f[0].value==='true'}:{answer:Number(f[0].value)};
+  const entry=(id,index)=>({id,label:f[index].value.trim()});
+  let config;
+  switch(kind.value){
+   case 'choice':config={options:[entry('a',0),entry('b',1)],answer:f[2].value};break;
+   case 'true-false':config={answer:f[0].value==='true'};break;
+   case 'numeric':config={answer:Number(f[0].value)};break;
+   case 'fill-blank':config={answers:[f[0].value.trim()]};break;
+   case 'multi-choice':{
+    const options=['a','b','c'].map(entry),answers=options.filter((_,i)=>f[i+3].querySelector('input').checked).map(o=>o.id);
+    if(answers.length<2)throw Error('حددي إجابتين صحيحتين على الأقل.');
+    config={options,answers};break;
+   }
+   case 'sequence':config={items:['a','b','c'].map(entry),answer:['a','b','c']};break;
+   case 'match':config={left:['l1','l2','l3'].map((id,i)=>entry(id,2*i)),right:['r1','r2','r3'].map((id,i)=>entry(id,2*i+1)),pairs:{l1:'r1',l2:'r2',l3:'r3'}};break;
+   case 'classify':config={groups:[entry('g1',0),entry('g2',1)],items:['a','b','c'].map((id,i)=>entry(id,2+2*i)),assignments:{a:f[3].value,b:f[5].value,c:f[7].value}};break;
+   default:throw Error('نوع سؤال غير مدعوم.');
+  }
   return {id:'q'+(i+1),type:kind.value,version:1,prompt:prompt.value.trim(),config};
  });
  if(!items.length||!confirm('تأكيد إنشاء واجب تجريبي غير قابل للتعديل لهذا الطالب؟'))return;

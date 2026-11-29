@@ -2,11 +2,13 @@
 import json
 import os
 import re
+import unicodedata
+import secrets
 from family_accounts import FamilyError
 from homework_assignments import require_enabled, assignment, synthetic_child, require_allocated
 from pronunciation_contract import safe_text
 ID=re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}")
-TYPES={"choice","true-false","numeric"}
+TYPES={"choice","true-false","numeric","multi-choice","sequence","match","classify","fill-blank"}
 def enabled():
     return os.environ.get("LOLO_HOMEWORK_STORAGE_STAGING")=="true" and os.environ.get("LOLO_HOMEWORK_CHILD_ASSIGNMENTS")=="true" and os.environ.get("LOLO_HOMEWORK_QUIZ_STAGING")=="true"
 def gate():
@@ -14,34 +16,81 @@ def gate():
     if not enabled():raise FamilyError(503,"Quiz staging disabled.")
 def integer(v):return type(v) is int and abs(v)<=1000000
 def valid_id(v):return isinstance(v,str) and ID.fullmatch(v)
+def exact(obj,keys):return type(obj) is dict and set(obj)==set(keys)
+def ids_for(entries,maximum=8):
+    if not isinstance(entries,list) or not 2<=len(entries)<=maximum or not all(exact(o,("id","label")) and valid_id(o["id"]) and safe_text(o["label"],120) for o in entries):
+        raise FamilyError(400,"Invalid activity entries.")
+    ids=[o["id"] for o in entries]
+    if len(set(ids))!=len(ids) or len({o["label"].strip() for o in entries})!=len(ids):raise FamilyError(400,"Duplicate entries.")
+    return ids
+def subset(values,allowed,minimum=1):
+    return type(values) is list and minimum<=len(values)<=len(allowed) and all(isinstance(v,str) and v in allowed for v in values) and len(set(values))==len(values)
+def permutation(values,allowed):return subset(values,allowed,len(allowed))
+def mapping(value,keys,allowed,unique=False):
+    return exact(value,keys) and all(isinstance(v,str) and v in allowed for v in value.values()) and (not unique or len(set(value.values()))==len(keys))
+# Same conservative NFC/case/whitespace approach as activity-engine.js; no diacritic folding.
+def normalized(v):return " ".join(unicodedata.normalize("NFC",v).split()).lower()
+def valid_text(v):return safe_text(v,200) and bool(normalized(v))
+
 def validate(items):
     if not isinstance(items,list) or not 1<=len(items)<=10:raise FamilyError(400,"Invalid quiz size.")
     seen=set()
     for q in items:
-        if type(q) is not dict or set(q)!={"id","type","version","prompt","config"} or not valid_id(q["id"]) or q["id"] in seen or type(q["type"]) is not str or q["type"] not in TYPES or type(q["version"]) is not int or q["version"]!=1 or not safe_text(q["prompt"],200):raise FamilyError(400,"Invalid activity.")
-        seen.add(q["id"]);config=q["config"]
-        if type(config) is not dict:raise FamilyError(400,"Invalid activity configuration.")
-        if q["type"]=="choice":
-            options=config.get("options")
-            if set(config)!={"options","answer"} or not isinstance(options,list) or not 2<=len(options)<=8 or not all(type(o) is dict and set(o)=={"id","label"} and valid_id(o["id"]) and safe_text(o["label"],120) for o in options):raise FamilyError(400,"Invalid options.")
-            ids=[o["id"] for o in options];labels=[o["label"].strip() for o in options]
-            if len(set(ids))!=len(ids) or len(set(labels))!=len(labels) or config["answer"] not in ids:raise FamilyError(400,"Invalid key.")
-        elif set(config)!={"answer"} or (q["type"]=="numeric" and not integer(config["answer"])) or (q["type"]=="true-false" and type(config["answer"]) is not bool):raise FamilyError(400,"Invalid key.")
+        if not exact(q,("id","type","version","prompt","config")) or not valid_id(q["id"]) or q["id"] in seen or type(q["type"]) is not str or q["type"] not in TYPES or type(q["version"]) is not int or q["version"]!=1 or not safe_text(q["prompt"],200):raise FamilyError(400,"Invalid activity.")
+        seen.add(q["id"]);c=q["config"];kind=q["type"]
+        valid=False
+        if kind in ("choice","multi-choice"):
+            key="answer" if kind=="choice" else "answers"
+            if exact(c,("options",key)):
+                ids=ids_for(c["options"])
+                valid=c[key] in ids if kind=="choice" else subset(c[key],ids,2)
+        elif kind=="sequence":
+            if exact(c,("items","answer")):valid=permutation(c["answer"],ids_for(c["items"]))
+        elif kind=="match":
+            if exact(c,("left","right","pairs")):
+                left,right=ids_for(c["left"]),ids_for(c["right"])
+                valid=len(left)==len(right) and mapping(c["pairs"],left,right,True)
+        elif kind=="classify":
+            if exact(c,("items","groups","assignments")):valid=mapping(c["assignments"],ids_for(c["items"]),ids_for(c["groups"],6))
+        elif kind=="fill-blank":
+            if exact(c,("answers",)):
+                keys=c["answers"]
+                valid=type(keys) is list and 1<=len(keys)<=8 and all(valid_text(v) for v in keys) and len({normalized(v) for v in keys})==len(keys)
+        elif exact(c,("answer",)):
+            valid=integer(c["answer"]) if kind=="numeric" else type(c["answer"]) is bool
+        if not valid:raise FamilyError(400,"Invalid key.")
     if len(json.dumps(items,ensure_ascii=False).encode())>24000:raise FamilyError(400,"Quiz too large.")
     return items
 
+def shuffled(entries):
+    result=list(entries);secrets.SystemRandom().shuffle(result);return result
 def public_items(items):
-    return [{**{k:q[k] for k in ("id","type","version","prompt")},"config":{"options":q["config"]["options"]} if q["type"]=="choice" else {}} for q in validate(items)]
+    output=[]
+    for q in validate(items):
+        c=q["config"];kind=q["type"]
+        if kind in ("choice","multi-choice"):public={"options":c["options"]}
+        elif kind=="sequence":public={"items":shuffled(c["items"])}
+        elif kind=="match":public={"left":c["left"],"right":shuffled(c["right"])}
+        elif kind=="classify":public={"items":c["items"],"groups":c["groups"]}
+        else:public={}
+        output.append({**{k:q[k] for k in ("id","type","version","prompt")},"config":public})
+    return output
 
 def grade(items,answers):
     validate(items)
     if type(answers) is not dict or set(answers)!={q["id"] for q in items}:raise FamilyError(400,"Answer every question exactly once.")
     results=[]
     for q in items:
-        v=answers[q["id"]];config=q["config"]
-        valid=(isinstance(v,str) and v in [o["id"] for o in config["options"]]) if q["type"]=="choice" else type(v) is bool if q["type"]=="true-false" else integer(v)
+        v=answers[q["id"]];c=q["config"];kind=q["type"]
+        if kind=="choice":valid=isinstance(v,str) and v in ids_for(c["options"]);correct=valid and v==c["answer"]
+        elif kind=="multi-choice":valid=subset(v,ids_for(c["options"]));correct=valid and set(v)==set(c["answers"])
+        elif kind=="sequence":valid=permutation(v,ids_for(c["items"]));correct=valid and v==c["answer"]
+        elif kind=="match":valid=mapping(v,ids_for(c["left"]),ids_for(c["right"]),True);correct=valid and v==c["pairs"]
+        elif kind=="classify":valid=mapping(v,ids_for(c["items"]),ids_for(c["groups"],6));correct=valid and v==c["assignments"]
+        elif kind=="fill-blank":valid=valid_text(v);correct=valid and normalized(v) in [normalized(a) for a in c["answers"]]
+        else:valid=type(v) is bool if kind=="true-false" else integer(v);correct=valid and v==c["answer"]
         if not valid:raise FamilyError(400,"Unresolved answer.")
-        results.append({"id":q["id"],"correct":v==config["answer"]})
+        results.append({"id":q["id"],"correct":bool(correct)})
     return {"correct":sum(r["correct"] for r in results),"total":len(results),"items":results}
 
 def attach(store,assignment_id,items):
