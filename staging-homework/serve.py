@@ -25,6 +25,7 @@ SHAPES={
     "assignments":{"action"},
     "childAssignments":{"action","childId"},
     "homeworkNotices":{"action","childId"},
+    "homeworkReport":{"action","childId","days"},
     "noticePreferences":{"action","childId","preferences"},
     "openQuiz":{"action","childId","assignmentId"},
     "submitQuiz":{"action","childId","assignmentId","answers","confirmed"},
@@ -79,6 +80,9 @@ def dispatch(store,body,token):
         store.logout(token)
         return {"ok":True}
     child=body["childId"]
+    if action=="homeworkReport":
+        import homework_reports
+        return homework_reports.report(store,token,child,body["days"])
     if action in ("homeworkNotices","noticePreferences"):
         import homework_notices
         if action=="homeworkNotices":return homework_notices.feed(store,token,child)

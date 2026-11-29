@@ -39,6 +39,8 @@ on:
       - 'homework_quiz.py'
       - 'homework_authoring.py'
       - 'homework_notices.py'
+      - 'homework_reports.py'
+      - 'tests/test_homework_reports.py'
       - 'tests/test_homework_notices.py'
       - 'tests/test_homework_authoring.py'
       - 'tests/test_homework_quiz.py'
@@ -126,8 +128,7 @@ jobs:
           .venv/bin/python -m unittest discover -s tests -p 'test_hosted_family_pilot.py' -v
           .venv/bin/python -m unittest discover -s tests -p 'test_progress_sync.py' -v
           .venv/bin/python -m unittest discover -s tests -p 'test_pronunciation_contract.py' -v
-          .venv/bin/python -m unittest discover -s tests -p 'test_homework_storage.py' -v
-          .venv/bin/python -m unittest discover -s tests -p 'test_homework_preview.py' -v
+          .venv/bin/python -m unittest discover -s tests -p 'test_homework_*.py' -v
           .venv/bin/python -m unittest discover -s tests -p 'test_billing.py' -v
           .venv/bin/python -m unittest discover -s tests -p 'test_billing_entitlements.py' -v
           .venv/bin/python -m unittest discover -s tests -p 'test_billing_owner.py' -v
