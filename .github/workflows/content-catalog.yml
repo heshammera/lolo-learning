@@ -13,6 +13,8 @@ on:
       - 'admin-src/content_packages.py'
       - 'database/content-catalog/**'
       - 'scripts/publish_content.py'
+      - 'scripts/export_content.py'
+      - 'tests/test_admin_content_packages.py'
       - 'tests/test_content_catalog_db.py'
       - 'tests/test_content_delivery.py'
       - '.github/workflows/content-catalog.yml'
@@ -48,3 +50,4 @@ jobs:
       - run: python -m pip install -r admin-src/requirements.txt
       - run: python -m unittest discover -s tests -p 'test_content_catalog_db.py' -v
       - run: python -m unittest discover -s tests -p 'test_content_delivery.py' -v
+      - run: python -m unittest discover -s tests -p 'test_admin_content_packages.py' -v
