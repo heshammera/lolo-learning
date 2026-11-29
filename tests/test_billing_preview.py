@@ -36,6 +36,8 @@ class PreviewDatabaseTests(unittest.TestCase):
         with patch.dict(os.environ,{"LOLO_BILLING_STAGING":"true"}):
             initial=preview.dispatch(self.store,{"action":"dashboard"},self.a)
             self.assertEqual(initial["subscription"]["planId"],"free")
+            self.assertFalse(preview.dispatch(self.store,{"action":"renewalStatus"},self.a)["eligible"])
+            with self.assertRaises(FamilyError):preview.dispatch(self.store,{"action":"renew","orderId":"x"} ,self.a)
             self.assertEqual(initial["usage"]["voiceLimit"],300)
             amount=next(p["monthlyMinor"] for p in initial["plans"] if p["id"]=="plus")
             request={"action":"create","planId":"plus","period":"monthly","operationId":str(uuid.uuid4()),"expectedAmountMinor":amount}

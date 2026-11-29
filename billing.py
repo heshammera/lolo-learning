@@ -91,27 +91,50 @@ def read_order(store,token,order_id):
         if not row:raise FamilyError(404,"Order not found.")
         return order_record(row)
 
-def test_settle(store,order_id,amount_minor,currency):
+def test_settle(store,order_id,amount_minor,currency,*,renewal_expected_end=None):
     """Trusted synthetic test harness only. Never expose as an HTTP endpoint.
     This creates a TEST entitlement, not a real payment or access grant.
     """
     require_staging()
-    if type(amount_minor) is not int or currency!="EGP":
+    if type(amount_minor) is not int or currency!="EGP" or (renewal_expected_end is not None and (type(renewal_expected_end) is not str or len(renewal_expected_end)>40)):
         raise FamilyError(400,"Invalid payment evidence.")
     with store.connect() as db:
         order=identifier(order_id)
+        # Serialize with order creation, grants, cancellation and quota policy: parent first.
+        owner_row=db.execute("""SELECT p.id FROM lolo_billing_orders o JOIN lolo_parents p ON p.id=o.parent_id
+            WHERE o.id=%s AND p.disabled_at IS NULL AND right(p.email,13)='@example.test' FOR UPDATE OF p""",(order,)).fetchone()
+        if not owner_row:raise FamilyError(404,"Synthetic order not found.")
         row=db.execute("""SELECT o.parent_id,o.plan_id,o.period,o.amount_minor,o.status,o.expires_at> CURRENT_TIMESTAMP,p.email
             FROM lolo_billing_orders o JOIN lolo_parents p ON p.id=o.parent_id
-            WHERE o.id=%s AND p.disabled_at IS NULL FOR UPDATE OF o,p""",(order,)).fetchone()
+            WHERE o.id=%s AND o.parent_id=%s AND p.disabled_at IS NULL FOR UPDATE OF o""",(order,owner_row[0])).fetchone()
         if not row or not row[6].endswith("@example.test"):
             raise FamilyError(404,"Synthetic order not found.")
         parent,plan,period,expected,status,valid,_=row
         if amount_minor!=expected:raise FamilyError(400,"Amount mismatch.")
         if status=="test_paid":return {"status":"test_paid","testOnly":True}
         if status!="pending" or not valid:raise FamilyError(409,"Order inactive.")
-        if db.execute("SELECT 1 FROM lolo_billing_test_effective WHERE parent_id=%s",(parent,)).fetchone():
-            raise FamilyError(409,"Existing active test subscription; renewal not yet supported.")
         interval="1 month" if period=="monthly" else "1 year"
+        # Only a trusted synthetic operator can explicitly renew an active paid-test
+        # subscription, with compare-and-swap against the observed expiration.
+        if renewal_expected_end is not None:
+            if os.environ.get("LOLO_BILLING_RENEWAL_STAGING")!="true":raise FamilyError(503,"Renewal staging disabled.")
+            prior=db.execute("""SELECT plan_id,ends_at,ends_at<=CURRENT_TIMESTAMP+INTERVAL '30 days'
+                FROM lolo_billing_test_entitlements WHERE parent_id=%s AND starts_at<=CURRENT_TIMESTAMP
+                AND ends_at>CURRENT_TIMESTAMP FOR UPDATE""",(parent,)).fetchone()
+            if not prior or prior[0]!=plan or prior[1].isoformat()!=renewal_expected_end or not prior[2]:
+                raise FamilyError(409,"Renewal eligibility changed.")
+            if not db.execute("SELECT 1 FROM lolo_billing_plans WHERE id=%s AND enabled=true FOR SHARE",(plan,)).fetchone():
+                raise FamilyError(409,"Plan unavailable.")
+            if db.execute("""SELECT 1 FROM lolo_billing_test_grants WHERE parent_id=%s AND revoked_at IS NULL
+                AND starts_at<=CURRENT_TIMESTAMP AND ends_at>CURRENT_TIMESTAMP""",(parent,)).fetchone():
+                raise FamilyError(409,"Overlapping grant.")
+            # Extend from the prior expiry; no change to slots, usage, or child progress.
+            db.execute("""UPDATE lolo_billing_test_entitlements SET order_id=%s,ends_at=ends_at+%s::interval
+                WHERE parent_id=%s""",(order,interval,parent))
+            db.execute("UPDATE lolo_billing_orders SET status='test_paid' WHERE id=%s",(order,))
+            return {"status":"test_paid","testOnly":True}
+        if db.execute("SELECT 1 FROM lolo_billing_test_effective WHERE parent_id=%s",(parent,)).fetchone():
+            raise FamilyError(409,"Existing active test subscription; explicit renewal required.")
         db.execute("""INSERT INTO lolo_billing_test_entitlements(parent_id,order_id,plan_id,starts_at,ends_at)
             VALUES (%s,%s,%s,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP+%s::interval)
             ON CONFLICT(parent_id) DO UPDATE SET order_id=EXCLUDED.order_id,plan_id=EXCLUDED.plan_id,starts_at=EXCLUDED.starts_at,ends_at=EXCLUDED.ends_at""",
@@ -125,6 +148,20 @@ def test_subscription(store,token):
         parent=parent_for_test(store,db,token)
         row=db.execute("""SELECT plan_id,ends_at FROM lolo_billing_test_effective WHERE parent_id=%s""",(parent,)).fetchone()
         return {"planId":row[0] if row else "free","endsAt":row[1].isoformat() if row else None,"testOnly":True}
+
+def renewal_status(store,token):
+    """Read-only parent preview. Never authorizes settlement or payment."""
+    require_staging()
+    with store.connect() as db:
+        parent=parent_for_test(store,db,token)
+        row=db.execute("""SELECT e.plan_id,e.ends_at,p.enabled,
+            e.ends_at<=CURRENT_TIMESTAMP+INTERVAL '30 days'
+            FROM lolo_billing_test_entitlements e JOIN lolo_billing_plans p ON p.id=e.plan_id
+            WHERE e.parent_id=%s AND e.starts_at<=CURRENT_TIMESTAMP AND e.ends_at>CURRENT_TIMESTAMP""",(parent,)).fetchone()
+        enabled=os.environ.get("LOLO_BILLING_RENEWAL_STAGING")=="true"
+        return {"testOnly":True,"enabled":enabled,"eligible":bool(enabled and row and row[2] and row[3]),
+                "planId":row[0] if row else None,"endsAt":row[1].isoformat() if row else None,
+                "windowDays":30}
 
 def list_orders(store,token):
     require_staging()
