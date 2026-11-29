@@ -23,7 +23,7 @@ const validator=require('../admin-src/cms-validate.cjs');
     if(url==='/api/draft/source/chunk'){assert.equal(body.id,'fixture-upload');sourceParts.push(Buffer.from(body.data,'base64'));return route.fulfill({json:{received:body.part}});}
     if(url==='/api/draft/source/extract'){assert.equal(require('node:crypto').createHash('sha256').update(Buffer.concat(sourceParts)).digest('hex'),sourceHash);return route.fulfill({json:{format:'pdf',sha256:sourceHash,blocks:[{ref:'page:'+body.start,kind:'page',text:'نص عربي'}],warnings:['PDF_LAYOUT_REVIEW'],totalPages:26,nextPage:body.start===1?26:null,reviewRequired:true}});}
     if(url==='/api/draft/source/cancel'){sourceCancelled=true;return route.fulfill({json:{ok:true}});}
-    if(url==='/api/draft/source')return route.fulfill({json:{format:'docx',blocks:[{ref:'block:1',kind:'heading',text:'<script>عنوان</script>'}],warnings:['WORD_LAYOUT_REVIEW'],reviewRequired:true}});
+    if(url==='/api/draft/source')return route.fulfill({json:{format:'docx',blocks:[{ref:'block:1',kind:'heading',text:'<script>عنوان</script>',flags:[]},{ref:'block:2/row:1',kind:'table-row',text:'السؤال | الإجابة',cells:['السؤال','الإجابة'],flags:['TABLE_LAYOUT_REVIEW']}],warnings:['WORD_LAYOUT_REVIEW'],reviewRequired:true}});
     if(url==='/api/draft/check')return route.fulfill({json:validator.validate(body.content)});
     if(url==='/api/draft/save'){const result=validator.validate(body.content);assert.equal(result.valid,true,JSON.stringify(result));saved=body.content;revision++;return route.fulfill({json:{saved:true,id:'test-draft',revision}});}
     return route.fulfill({status:404,json:{}});
@@ -37,6 +37,21 @@ const validator=require('../admin-src/cms-validate.cjs');
   await page.locator('#sourceBlocks details').first().waitFor();
   assert.equal(await page.locator('#sourceBlocks pre').textContent(),'<script>عنوان</script>');
   assert.equal(await page.locator('#sourceBlocks script').count(),0);
+  await page.locator('#sourceReview').waitFor();
+  await page.locator('#sourceFilter').selectOption('flagged');
+  assert.equal(await page.locator('#sourceBlocks details:visible').count(),1);
+  await page.locator('#sourceBlocks details:visible summary').click();
+  assert.deepEqual(await page.locator('#sourceBlocks td').allTextContents(),['السؤال','الإجابة']);
+  await page.getByLabel('راجعت هذا الجزء block:2/row:1',{exact:true}).check();
+  assert.match(await page.locator('#sourceReviewCount').textContent(),/راجعت 1/);
+  await page.locator('#sourceFilter').selectOption('all');
+  await page.locator('#sourceSearch').fill('عنوان');
+  assert.equal(await page.locator('#sourceBlocks details:visible').count(),1);
+  await page.locator('#sourceSearch').fill('');
+  await page.waitForFunction(()=>!document.querySelector('#sourceInspect').disabled);
+  const [reviewDownload]=await Promise.all([page.waitForEvent('download'),page.locator('#sourceReport').click()]);
+  const report=JSON.parse(fs.readFileSync(await reviewDownload.path(),'utf8'));
+  assert.equal(report.reviewOnly,true);assert.equal(report.blocks[1].manuallyCompared,true);
   assert.equal(saved,null);
   await page.locator('#sourceClear').click();
   assert.equal(await page.locator('#sourceBlocks details').count(),0);

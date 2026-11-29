@@ -21,6 +21,9 @@ class SourceImportTests(unittest.TestCase):
         self.assertEqual(result["blocks"][0]["text"],"الوحدة الأولى")
         self.assertEqual(result["blocks"][2]["text"],"السؤال | الإجابة")
         self.assertEqual(result["blocks"][2]["ref"],"block:3/row:1")
+        self.assertEqual(result["blocks"][2]["cells"],["السؤال","الإجابة"])
+        self.assertIn("TABLE_LAYOUT_REVIEW",result["blocks"][2]["flags"])
+        self.assertEqual(result["blocks"][0]["style"],"Heading 1")
         self.assertTrue(result["reviewRequired"])
     def test_blank_pdf_flagged(self):
         from pypdf import PdfWriter
@@ -32,6 +35,7 @@ class SourceImportTests(unittest.TestCase):
         self.assertIn("NO_EXTRACTABLE_TEXT",result["warnings"])
         self.assertIn("POSSIBLE_SCAN_OR_LOW_TEXT",result["warnings"])
         self.assertEqual(result["blocks"][0]["ref"],"page:1")
+        self.assertIn("POSSIBLE_SCAN_OR_LOW_TEXT",result["blocks"][0]["flags"])
     def test_pdf_page_batches_and_limits(self):
         from pypdf import PdfWriter
         w=PdfWriter()

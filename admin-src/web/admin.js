@@ -1,7 +1,7 @@
 'use strict';
 const $=id=>document.getElementById(id);
 const hosted=document.body.dataset.hosted==='true';
-let draftRows=[],importCandidate=null,sourceBusy=false,sourceEpoch=0,sourceUpload=null;
+let draftRows=[],importCandidate=null,sourceBusy=false,sourceEpoch=0,sourceUpload=null,reviewRows=[],reviewMeta=null;
 const MAX_IMPORT_BYTES=180*1024;
 let entries=[],identity=null,generation=0,draftId=null,draftRevision=0,draftBusy=false,draftBaseline='',draftState='draft',editorReady=false;
 async function api(path,body){
@@ -197,12 +197,16 @@ async function draftAction(save){
   }finally{draftBusy=false;$('visualEditor').disabled=false;buttons.forEach(b=>b.disabled=false);}
 }
 $('checkDraft').onclick=()=>draftAction(false);$('saveDraft').onclick=()=>draftAction(true);
+function resetSourceReview(){reviewRows=[];reviewMeta=null;$('sourceReview').hidden=true;$('sourceSearch').value='';$('sourceFilter').value='all';$('sourceReviewCount').textContent='';$('sourceBlocks').replaceChildren();}
 function clearSource(){
+  resetSourceReview();
   sourceEpoch++;const uid=sourceUpload;sourceUpload=null;if(uid&&identity)api('/api/draft/source/cancel',{id:uid}).catch(()=>{});$('sourceProgress').hidden=true;$('sourceProgress').value=0;$('sourceFile').value='';$('sourceStatus').textContent='';$('sourceBlocks').replaceChildren();
 }
 $('sourceClear').onclick=clearSource;
-$('sourceFile').onchange=()=>{sourceEpoch++;const uid=sourceUpload;sourceUpload=null;if(uid&&identity)api('/api/draft/source/cancel',{id:uid}).catch(()=>{});$('sourceProgress').hidden=true;$('sourceStatus').textContent='';$('sourceBlocks').replaceChildren();};
+$('sourceFile').onchange=()=>{resetSourceReview();sourceEpoch++;const uid=sourceUpload;sourceUpload=null;if(uid&&identity)api('/api/draft/source/cancel',{id:uid}).catch(()=>{});$('sourceProgress').hidden=true;$('sourceStatus').textContent='';$('sourceBlocks').replaceChildren();};
 const sourceWarnings={
+  REPLACEMENT_CHARACTER:'يوجد رمز بديل؛ تحقق من الحروف غير المقروءة.',
+  MATH_REVIEW:'توجد معادلة رياضية تحتاج مقارنة مع الأصل.',
   PDF_LAYOUT_REVIEW:'راجع ترتيب النص العربي والأعمدة والجداول والمعادلات والصور مع صفحات PDF الأصلية.',
   POSSIBLE_SCAN_OR_LOW_TEXT:'بعض الصفحات قليلة النص أو مصورة؛ يلزم فحصها بصريًا أو OCR.',
   NO_EXTRACTABLE_TEXT:'لم يتم العثور على نص قابل للاستخراج.',
@@ -211,12 +215,54 @@ const sourceWarnings={
   TABLE_LAYOUT_REVIEW:'تم عرض صفوف الجداول كنص؛ راجع الخلايا المدمجة وترتيبها.',
   NESTED_TABLE_NOT_EXTRACTED:'هناك جداول متداخلة تحتاج مراجعة مستقلة.'
 };
+function filterSourceReview(){
+  const query=$('sourceSearch').value.trim().normalize('NFKC').toLowerCase(),filter=$('sourceFilter').value;
+  let shown=0,checked=0,flagged=0;
+  for(const row of reviewRows){
+    if(row.checked)checked++;
+    if(row.data.flags?.length)flagged++;
+    const match=(!query||(row.data.ref+' '+row.data.text).normalize('NFKC').toLowerCase().includes(query))&&
+      (filter==='all'||filter==='flagged'&&!!row.data.flags?.length||filter==='unchecked'&&!row.checked||filter===row.data.kind);
+    row.element.hidden=!match;if(match)shown++;
+  }
+  $('sourceReviewCount').textContent='المعروض '+shown+' / '+reviewRows.length+' · راجعت '+checked+' · تنبيهات خاصة '+flagged;
+}
+$('sourceSearch').oninput=filterSourceReview;$('sourceFilter').onchange=filterSourceReview;
+function addSourceReviewBlock(b,box){
+  const block=document.createElement('details'),label=document.createElement('summary');
+  label.textContent=b.ref+' · '+({page:'صفحة',heading:'عنوان',paragraph:'فقرة','table-row':'صف جدول'}[b.kind]||'نص');
+  block.append(label);
+  if(Array.isArray(b.flags)&&b.flags.length){
+    const flags=document.createElement('p');flags.className='source-flags';
+    flags.textContent=b.flags.map(w=>sourceWarnings[w]||w).join(' · ');block.append(flags);
+  }
+  if(b.style){const style=document.createElement('p');style.className='muted';style.textContent=b.style;block.append(style);}
+  if(b.kind==='table-row'&&Array.isArray(b.cells)){
+    const wrap=document.createElement('div'),table=document.createElement('table'),tr=document.createElement('tr');wrap.className='source-table-wrap';
+    table.setAttribute('aria-label','صف جدول من '+b.ref);
+    for(const value of b.cells){const td=document.createElement('td');td.textContent=value;td.dir='auto';tr.append(td);}
+    table.append(tr);wrap.append(table);block.append(wrap);
+  }else{
+    const body=document.createElement('pre');body.textContent=b.text||'لا يوجد نص قابل للاستخراج في هذا الجزء.';body.dir='auto';block.append(body);
+  }
+  const check=document.createElement('input'),caption=document.createElement('label');check.type='checkbox';
+  check.setAttribute('aria-label','راجعت هذا الجزء '+b.ref);
+  caption.className='source-reviewed';caption.append(check,document.createTextNode('قارنت هذا الجزء بالمصدر الأصلي'));block.append(caption);
+  const row={data:b,element:block,checked:false};reviewRows.push(row);box.append(block);
+  check.onchange=()=>{row.checked=check.checked;filterSourceReview();};
+}
+$('sourceReport').onclick=()=>{
+  if(!canImport()||!reviewMeta||sourceBusy)return;
+  const report={format:1,reviewOnly:true,source:reviewMeta,blocks:reviewRows.map(row=>({...row.data,manuallyCompared:row.checked}))};
+  const url=URL.createObjectURL(new Blob([JSON.stringify(report,null,2)],{type:'application/json'}));
+  const a=document.createElement('a');a.href=url;a.download='lolo-source-review.json';document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);
+};
 function encodeBytes(bytes){let binary='';for(let i=0;i<bytes.length;i+=8192)binary+=String.fromCharCode(...bytes.subarray(i,i+8192));return btoa(binary);}
 $('sourceInspect').onclick=async()=>{
   if(!canImport()||sourceBusy)return;
   const file=$('sourceFile').files[0],kind=file?.name.toLowerCase().split('.').pop();
   const status=$('sourceStatus'),box=$('sourceBlocks'),progress=$('sourceProgress');
-  box.replaceChildren();
+  resetSourceReview();
   if(!file||!['pdf','docx'].includes(kind)||file.size<1||file.size>10*1024*1024){status.textContent='اختر PDF أو DOCX بحجم لا يتجاوز 10 ميجابايت.';return;}
   const g=generation,epoch=++sourceEpoch;sourceBusy=true;$('sourceInspect').disabled=true;progress.hidden=false;progress.value=0;
   let uid=null;
@@ -249,9 +295,7 @@ $('sourceInspect').onclick=async()=>{
       for(const w of result.warnings||[])warnings.add(w);
       for(const b of result.blocks){
         count++;totalChars+=b.text.length;if(count>2500||totalChars>500000)throw Error('Document review limit');
-        const block=document.createElement('details'),label=document.createElement('summary'),body=document.createElement('pre');
-        label.textContent=b.ref+' · '+({page:'صفحة',heading:'عنوان',paragraph:'فقرة','table-row':'صف جدول'}[b.kind]||'نص');
-        body.textContent=b.text||'لا يوجد نص قابل للاستخراج في هذا الجزء.';body.dir='auto';block.append(label,body);box.append(block);
+        addSourceReviewBlock(b,box);
       }
       if(result.nextPage==null)break;
       if(!uid||kind!=='pdf'||result.nextPage!==expectedPage+25||result.nextPage>200)throw Error('Invalid page sequence');
@@ -259,10 +303,10 @@ $('sourceInspect').onclick=async()=>{
       status.textContent='استخراج صفحات PDF حتى '+(expectedPage-1)+' من '+result.totalPages+'…';
       result=await api('/api/draft/source/extract',{id:uid,start:expectedPage});
     }
-    ensure();progress.value=100;
+    ensure();reviewMeta={format:kind,sha256:hash,warnings:[...warnings],totalPages:result.totalPages??null};$('sourceReview').hidden=false;filterSourceReview();progress.value=100;
     status.textContent='تمت معاينة '+count+' جزء من المصدر. يجب مراجعة الأصل؛ لم يتم حفظ أي منهج.\n'+[...warnings].map(w=>sourceWarnings[w]||w).join('\n');
   }catch(e){
-    if(active()){progress.hidden=true;box.replaceChildren();status.textContent=e.status===401||e.status===403?'انتهت الجلسة أو لا توجد صلاحية.':'تعذر إكمال قراءة الملف. تحقق من سلامته وحدود النص أو حاول مرة أخرى؛ لم يتم حفظ أي منهج.';}
+    if(active()){progress.hidden=true;resetSourceReview();status.textContent=e.status===401||e.status===403?'انتهت الجلسة أو لا توجد صلاحية.':'تعذر إكمال قراءة الملف. تحقق من سلامته وحدود النص أو حاول مرة أخرى؛ لم يتم حفظ أي منهج.';}
   }finally{
     if(uid){if(sourceUpload===uid)sourceUpload=null;try{await api('/api/draft/source/cancel',{id:uid});}catch{}}
     sourceBusy=false;$('sourceInspect').disabled=false;
