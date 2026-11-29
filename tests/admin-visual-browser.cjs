@@ -26,6 +26,15 @@ const validator=require('../admin-src/cms-validate.cjs');
   const editor=page.locator('#visualEditor');await editor.getByRole('button',{name:'إضافة النشاط',exact:true}).waitFor();
   const picker=editor.getByLabel('إضافة نشاط من المكتبة',{exact:true}).first();
   await page.waitForFunction(()=>!document.querySelector('#draftEditor').hidden&&document.querySelector('#visualEditor select[disabled]')===null&&Array.from(document.querySelectorAll('#visualEditor select')).some(s=>Array.from(s.options).some(o=>o.value==='choice')));
+  await editor.getByLabel('المادة الدراسية',{exact:true}).selectOption('mathematics');
+  await editor.getByLabel('الصف الدراسي',{exact:true}).selectOption('grade-2');
+  assert.equal(await page.locator('#draftJson').evaluate(el=>JSON.parse(el.value).subjectId),'mathematics');
+  assert.equal(await page.locator('#draftJson').evaluate(el=>JSON.parse(el.value).gradeId),'grade-2');
+  await editor.getByLabel('المادة الدراسية',{exact:true}).selectOption('__custom__');
+  await editor.getByLabel('المعرّف المخصص — المادة الدراسية',{exact:true}).fill('custom-science');
+  assert.equal(await page.locator('#draftJson').evaluate(el=>JSON.parse(el.value).subjectId),'custom-science');
+  await editor.getByLabel('المادة الدراسية',{exact:true}).selectOption('science');
+  await editor.getByLabel('الصف الدراسي',{exact:true}).selectOption('grade-1');
   await editor.getByLabel('اسم المنهج',{exact:true}).fill('منهج العلوم التجريبي');
   assert.equal(await page.locator('#draftJson').evaluate(el=>JSON.parse(el.value).title),'منهج العلوم التجريبي');
   for(const type of ['choice','multi-choice','sequence','match','numeric','classify','fill-blank','free-text','number-line','fractions','drag-drop','geometry','equations','memory-game','puzzle','maze','image-hotspot','science-simulation','interactive-story','trace','free-drawing','coloring','dictation','speech-repeat','reading-aloud','conversation']){

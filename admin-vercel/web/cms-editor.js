@@ -2,6 +2,11 @@
 (() => {
   const clone=v=>JSON.parse(JSON.stringify(v));
   const uid=prefix=>prefix+'-'+crypto.randomUUID();
+  // Suggested authoring identifiers, not a restriction on the curriculum schema.
+  // Keep existing custom identifiers intact and allow new valid identifiers.
+  const grades=[['foundation','مرحلة التأسيس'],['kg-1','KG 1'],['kg-2','KG 2'],...['الأول','الثاني','الثالث','الرابع','الخامس','السادس'].map((name,i)=>['grade-'+(i+1),'الصف '+name+' الابتدائي']),...['الأول','الثاني','الثالث'].map((name,i)=>['grade-'+(i+7),'الصف '+name+' الإعدادي'])];
+  const subjects=[['english','اللغة الإنجليزية'],['mathematics','الرياضيات'],['arabic','اللغة العربية'],['science','العلوم'],['social-studies','الدراسات الاجتماعية'],['ict','تكنولوجيا المعلومات']];
+  const customChoice='__custom__';
   function mount(root,{read,write,library,editable,preview}){
     root.replaceChildren();
     const data=read();if(!data)return;
@@ -23,6 +28,28 @@
       input.value=value??'';input.disabled=!permitted();
       input.onchange=()=>{if(!permitted())return;change(input.value);if(rerender)rebuild();else sync();};
       wrap.append(input);parent.append(wrap);return input;
+    }
+    function catalogField(parent,label,key,options){
+      const group=el('div');group.className='cms-taxonomy';parent.append(group);
+      const wrap=el('label',label),picker=el('select');wrap.append(picker);group.append(wrap);
+      picker.setAttribute('aria-label',label);
+      for(const [id,name] of options)picker.append(new Option(name,id));
+      picker.append(new Option('معرّف مخصص…',customChoice));
+      const known=options.some(([id])=>id===data[key]);
+      picker.value=known?data[key]:customChoice;
+      picker.disabled=!permitted();
+      const detail=el('label','المعرّف المخصص — '+label),input=el('input');
+      input.type='text';input.maxLength=64;input.pattern='[A-Za-z0-9][A-Za-z0-9_-]{0,63}';input.value=known?'':data[key]||'';
+      input.readOnly=!permitted();input.setAttribute('aria-label','المعرّف المخصص — '+label);
+      detail.append(input);group.append(detail);detail.hidden=known;
+      const help=el('p','المعرّف ثابت ويُستخدم لربط المحتوى بالتطبيق. حروف وأرقام إنجليزية، وشرطة أو شرطة سفلية.');help.className='muted';group.append(help);help.hidden=known;
+      picker.onchange=()=>{
+        if(!permitted())return;
+        const custom=picker.value===customChoice;detail.hidden=!custom;help.hidden=!custom;
+        data[key]=custom?input.value.trim():picker.value;
+        sync();if(custom)input.focus();
+      };
+      input.oninput=()=>{if(!permitted()||picker.value!==customChoice)return;data[key]=input.value.trim();sync();};
     }
     function button(parent,label,action,{mutates=true}={}){
       const b=el('button',label);b.type='button';b.hidden=mutates&&!permitted();
@@ -175,8 +202,8 @@
     }
     const basics=el('div');basics.className='cms-fields';root.append(basics);
     field(basics,'اسم المنهج',data.title,v=>data.title=v);
-    field(basics,'معرّف المادة (مثال science)',data.subjectId,v=>data.subjectId=v,{max:64});
-    field(basics,'معرّف الصف (مثال grade-1)',data.gradeId,v=>data.gradeId=v,{max:64});
+    catalogField(basics,'المادة الدراسية','subjectId',subjects);
+    catalogField(basics,'الصف الدراسي','gradeId',grades);
     data.units.forEach((u,ui)=>{
       const unit=el('section');unit.className='cms-unit';root.append(unit);
       unit.append(el('h3','الوحدة '+(ui+1)));
