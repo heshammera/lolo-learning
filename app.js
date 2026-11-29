@@ -1660,7 +1660,7 @@ function recordLessonAnswer(lessonId, answer, isCorrect, questionNumber, questio
   activeAnswerEvents.push({answer: answer.trim(), is_correct: isCorrect, question_number: question});
   const didSave=storage.set('lolo-lesson-stats', JSON.stringify(lessonStats));
   const guidance=window.LoloAssessment.lessonGuidance(activeAnswerEvents,parentSettings.hintLevel,sessionMode);
-  if(didSave&&isActive){const feedback=$('#sessionFeedback');feedback.dataset.result=isCorrect?'correct':'practice';feedback.textContent=isCorrect?'محاولة جميلة! ⭐':guidance?.kind==='offer-break'?'ممكن ناخد راحة لو حبيتي 💛':guidance?.kind==='example'?'نجرب مثال أسهل 🌱':'نجرّب تلميح صغير براحتنا 🌱';feedback.hidden=false;}
+  if(didSave&&isActive)showSessionResponse(isCorrect?'correct':'practice',isCorrect?'محاولة جميلة! ⭐':guidance?.kind==='offer-break'?'ممكن ناخد راحة لو حبيتي 💛':guidance?.kind==='example'?'نجرب مثال أسهل 🌱':'نجرّب تلميح صغير براحتنا 🌱');
   updateProgress();
   renderParentReport();
   if (currentLesson && !$('#parentSheet').classList.contains('open')) refreshLessonPicker(currentLesson.programId, currentLesson.unitId);
@@ -2045,6 +2045,16 @@ function parentProgressSummary() {
   return `في المنهج ده: ${completed} من ${lessons.length} درس تمّوا · ${testCount} اختبار ${testCount === 1 ? 'محفوظ' : 'محفوظين'} · ${advanced} مراحل كتابة وماث متقدمة متقنة${honors ? ` · 🏅 ${honors} شارات تفوق` : ''}.`;
 }
 
+function restartResponseMotion(node){
+  node.classList.remove('response-pop');
+  if(document.visibilityState==='hidden'||window.matchMedia('(prefers-reduced-motion: reduce)').matches)return;
+  void node.offsetWidth;node.classList.add('response-pop');
+}
+function showSessionResponse(kind,message){
+  const feedback=$('#sessionFeedback');feedback.dataset.result=kind;feedback.textContent=message;feedback.hidden=false;
+  restartResponseMotion(feedback);
+  const buddy=$('#buddy');buddy.dataset.response=kind;restartResponseMotion(buddy);
+}
 function renderSessionVisual(){
   const panel=$('#lessonSessionPanel');if(!panel)return;
   const phase=isStarting?'connecting':!isActive?'idle':modelSpeaking?'speaking':'active';
@@ -2053,7 +2063,10 @@ function renderSessionVisual(){
   const labels={connecting:['لولو بتجهز الدرس','بنوصل جلسة الصوت. تقدري توقفيها في أي وقت.'],idle:['جاهزة للتعلم','اختاري وقتًا مناسبًا للتدريب.'],speaking:['لولو بتتكلم','اسمعي لولو براحتك.'],active:['جلسة الصوت شغالة','جاوبي لما لولو تطلب منك.']};
   $('#sessionPhase').textContent=labels[phase][0];$('#sessionHint').textContent=labels[phase][1];
   $('#sessionControlLabel').textContent=phase==='idle'?'بدء الدرس الصوتي':'إيقاف جلسة الصوت';
-  if(phase==='idle'||phase==='connecting')$('#sessionFeedback').hidden=true;
+  if(phase==='idle'||phase==='connecting'){
+    const feedback=$('#sessionFeedback');feedback.hidden=true;feedback.textContent='';feedback.classList.remove('response-pop');delete feedback.dataset.result;
+    const buddy=$('#buddy');buddy.classList.remove('response-pop');delete buddy.dataset.response;
+  }
 }
 function setStatus(message) {
   renderSessionVisual();
@@ -2885,13 +2898,27 @@ function openVisualQuiz(lessonId,adaptive=false){
   $('#visualQuizTitle').textContent=(adaptive?'تحدّي متدرّج · ':'')+(lesson.title||lesson.focus);
   renderVisualQuiz();
   $('#visualQuiz').showModal();
+  $('#visualQuizPrompt').focus();
+}
+function paintVisualSteps(state,complete=false){
+  const total=state.mode==='adaptive'?state.limit:state.questions.length;
+  const root=$('#visualQuizSteps');root.replaceChildren();
+  const done=Math.min(total,state.index);
+  root.setAttribute('aria-label',done+' من '+total+' أسئلة تمت الإجابة عنها');
+  for(let i=0;i<total;i++){
+    const step=document.createElement('span');
+    step.className='visual-step';step.dataset.state=i<done?'done':i===done&&!complete?'current':'waiting';
+    step.textContent=i<done?'✓':String(i+1);step.setAttribute('aria-hidden','true');root.append(step);
+  }
 }
 function renderVisualQuiz(){
   const state=visualSession,q=visualAssessment.current(state);
   if(!state||!q)return;
   $('#visualQuizProgress').textContent=`السؤال ${state.index+1} من ${state.mode==='adaptive'?state.limit:state.questions.length}`;
   $('#visualQuizPrompt').textContent=q.prompt;$('#visualQuizPicture').textContent=q.visual;
-  $('#visualQuizFeedback').textContent='';$('#visualQuizNext').hidden=true;$('#visualQuizDone').hidden=true;
+  paintVisualSteps(state);
+  const feedback=$('#visualQuizFeedback');feedback.textContent='';feedback.hidden=true;feedback.classList.remove('response-pop');delete feedback.dataset.result;
+  $('#visualQuizNext').hidden=true;$('#visualQuizDone').hidden=true;
   const options=$('#visualQuizOptions');options.replaceChildren();
   for(const option of q.options){
     const button=document.createElement('button');button.type='button';button.textContent=option.label;
@@ -2900,30 +2927,37 @@ function renderVisualQuiz(){
       const submitted=visualAssessment.submit(state,q.id,option.id);
       if(!submitted)return;
       visualSession=submitted.state;
-      for(const b of options.children)b.disabled=true;
-      button.classList.add(submitted.result.correct?'correct':'incorrect');
-      $('#visualQuizFeedback').textContent=submitted.result.correct?'برافو! إجابة جميلة ⭐':`محاولة جميلة! الإجابة هي: ${submitted.correctLabel}`;
+      for(const b of options.children){
+        b.disabled=true;
+        if(b.textContent===submitted.correctLabel){b.classList.add('correct');b.setAttribute('aria-label',b.textContent+' — الإجابة الصحيحة');}
+      }
+      if(!submitted.result.correct){button.classList.add('incorrect');button.setAttribute('aria-label',button.textContent+' — اختيارك، جربي مرة أخرى في تدريب قادم');}
+      const feedback=$('#visualQuizFeedback');feedback.dataset.result=submitted.result.correct?'correct':'practice';
+      feedback.textContent=submitted.result.correct?'برافو! إجابة جميلة ⭐':`محاولة جميلة! الإجابة هي: ${submitted.correctLabel}`;
+      feedback.hidden=false;restartResponseMotion(feedback);paintVisualSteps(visualSession);
       $('#visualQuizNext').textContent=visualAssessment.current(visualSession)?'السؤال التالي':'عرض النتيجة';
-      $('#visualQuizNext').hidden=false;
+      $('#visualQuizNext').hidden=false;$('#visualQuizNext').focus();
     };options.append(button);
   }
 }
 $('#visualQuizNext').onclick=()=>{
   if(!visualSession||!visualProfile||storage.profiles.selectedId()!==visualProfile){$('#visualQuiz').close();return;}
-  if(visualAssessment.current(visualSession)){renderVisualQuiz();return;}
+  if(visualAssessment.current(visualSession)){renderVisualQuiz();$('#visualQuizPrompt').focus();return;}
   const adaptive=visualSession.mode==='adaptive';
   const result=visualAssessment.summarize(visualSession,adaptive?visualBank.adaptiveBank:visualBank.bank,adaptive?visualBank.adaptiveVersion:visualBank.version,new Date().toISOString());
   const saved=visualAssessment.save(visualHistory,result);
   if(saved.recorded&&storage.set(VISUAL_HISTORY_KEY,JSON.stringify(saved.history)))visualHistory=saved.history;
+  paintVisualSteps(visualSession,true);
   $('#visualQuizOptions').replaceChildren();$('#visualQuizPicture').textContent='🌟';
+  const feedback=$('#visualQuizFeedback');feedback.dataset.result='finished';feedback.hidden=false;restartResponseMotion(feedback);
   $('#visualQuizProgress').textContent=adaptive?'انتهى التدريب المتدرّج — لا يمثل إتقان المنهج':'انتهى التحدّي';
   $('#visualQuizPrompt').textContent=result?`نتيجتك: ${result.correct} من ${result.total}`:'لم تُحفظ النتيجة.';
   $('#visualQuizFeedback').textContent=result&&saved.recorded&&visualHistory[result.lessonId]?.some(r=>r.assessmentId===result.assessmentId)?'النتيجة محفوظة في تقرير ولي الأمر.':'تعذر حفظ النتيجة على الجهاز.';
-  $('#visualQuizNext').hidden=true;$('#visualQuizDone').hidden=false;
+  $('#visualQuizNext').hidden=true;$('#visualQuizDone').hidden=false;$('#visualQuizDone').focus();
   visualSession=null;renderParentReport();
 };
 $('#visualQuizClose').onclick=$('#visualQuizDone').onclick=()=>$('#visualQuiz').close();
-$('#visualQuiz').addEventListener('close',()=>{visualSession=null;visualProfile=null;});
+$('#visualQuiz').addEventListener('close',()=>{visualSession=null;visualProfile=null;$('#visualQuizSteps').replaceChildren();$('#visualQuizOptions').replaceChildren();const f=$('#visualQuizFeedback');f.hidden=true;f.textContent='';delete f.dataset.result;f.classList.remove('response-pop');});
 $('#homePractice').onclick=openOfflinePractice;
 
 const hubGroups=[
