@@ -13,12 +13,13 @@ sys.path.insert(0,str(ROOT.parent))
 from runtime.admin_backend.admin_identity import AdminStore, FamilyError
 from runtime.admin_backend.cms_drafts import Drafts
 from runtime.admin_backend.hosted_validator import library
+from runtime.admin_backend.source_import import inspect_source, SourceError
 
 COOKIE="__Host-lolo_admin_session"
 CSP="default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'; object-src 'none'"
 POST_FIELDS={
  "/api/login":{"email","password","code"}, "/api/logout":set(),
- "/api/draft/read":{"id"}, "/api/draft/check":{"content"},
+ "/api/draft/source":{"kind","data"}, "/api/draft/read":{"id"}, "/api/draft/check":{"content"},
  "/api/draft/save":{"id","revision","content"},
  "/api/draft/transition":{"id","revision","action"},
  "/api/draft/history":{"id"}, "/api/draft/rollback":{"id","target","expectedActive"}
@@ -155,7 +156,7 @@ class handler(BaseHTTPRequestHandler):
             if self.headers.get_all("Host")!=[origin.removeprefix("https://")]:raise FamilyError(403,"Invalid host.")
             if post and (self.headers.get_all("Origin")!=[origin] or self.headers.get("Sec-Fetch-Site","same-origin")!="same-origin"):raise FamilyError(403,"Invalid origin.")
             if post:
-                body=self.body(262144 if path.startswith("/api/draft/") else 4096)
+                body=self.body(720000 if path=="/api/draft/source" else 262144 if path.startswith("/api/draft/") else 4096)
                 if set(body)!=POST_FIELDS[path]:raise FamilyError(400,"Invalid fields.")
             stage="database_preflight"
             store=checked_store(store)
@@ -181,6 +182,12 @@ class handler(BaseHTTPRequestHandler):
                 return self.reply(200,(ROOT/"activity-engine.js").read_bytes(),"text/javascript; charset=utf-8")
             if path=="/api/drafts":return self.reply(200,drafts.list(token))
             if path=="/api/draft/read":return self.reply(200,drafts.read(token,body["id"]))
+            if path=="/api/draft/source":
+                store.inspect(token,"curriculum:edit")
+                try:result=inspect_source(body["kind"],body["data"])
+                except SourceError:raise FamilyError(422,"Source extraction failed.") from None
+                store.inspect(token,"curriculum:edit")
+                return self.reply(200,result)
             if path=="/api/draft/check":return self.reply(200,drafts.check(token,body["content"]))
             if path=="/api/draft/save":
                 result=drafts.save(token,body["id"],body["revision"],body["content"])
