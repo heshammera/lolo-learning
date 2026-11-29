@@ -50,3 +50,42 @@ def snapshot(store,admin,token):
           "usage":uses,"campaigns":{"trialRedemptions":trial,"discountSettled":discounts[0],"discountPending":discounts[1]},
           "devices":{"registeredNotRevoked":devices[0],"revoked":devices[1]},
           "realRevenueMinor":None,"actualProviderCostMinor":None}
+
+
+def subscribers(store,admin,token,plan,status,query,offset):
+    """Bounded read-only synthetic directory, not a production customer export."""
+    import os,re
+    owner(admin,token)
+    if os.environ.get("LOLO_BILLING_DIRECTORY_STAGING")!="true":raise FamilyError(503,"Subscriber directory disabled.")
+    if plan not in ("all","free","plus","family") or status not in ("all","active","expiring","expired","free"):
+        raise FamilyError(400,"Invalid filter.")
+    if type(query) is not str or len(query)>100 or not re.fullmatch(r"[A-Za-z0-9._+@-]*",query):
+        raise FamilyError(400,"Invalid search.")
+    if type(offset) is not int or not 0<=offset<=1000:raise FamilyError(400,"Invalid page.")
+    with store.connect() as db:
+        db.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
+        now,month=db.execute("SELECT CURRENT_TIMESTAMP,date_trunc('month',CURRENT_TIMESTAMP AT TIME ZONE 'UTC')::date").fetchone()
+        rows=db.execute("""WITH directory AS (
+          SELECT p.id,p.email,COALESCE(e.plan_id,'free') AS plan,e.ends_at,
+          CASE WHEN e.parent_id IS NOT NULL THEN
+            CASE WHEN e.ends_at<=CURRENT_TIMESTAMP+INTERVAL '7 days' THEN 'expiring' ELSE 'active' END
+          WHEN EXISTS(SELECT 1 FROM lolo_billing_test_entitlements t WHERE t.parent_id=p.id AND t.ends_at<=CURRENT_TIMESTAMP)
+            OR EXISTS(SELECT 1 FROM lolo_billing_test_grants g WHERE g.parent_id=p.id AND (g.ends_at<=CURRENT_TIMESTAMP OR g.revoked_at IS NOT NULL))
+            THEN 'expired' ELSE 'free' END AS state
+          FROM lolo_parents p LEFT JOIN lolo_billing_test_effective e ON e.parent_id=p.id
+          WHERE p.disabled_at IS NULL AND right(p.email,13)='@example.test' AND strpos(lower(p.email),lower(%s))>0
+        ), page AS (
+          SELECT * FROM directory WHERE (%s='all' OR plan=%s)
+            AND (%s='all' OR state=%s OR (%s='active' AND state='expiring'))
+          ORDER BY email,id LIMIT 26 OFFSET %s
+        )
+        SELECT p.email,p.plan,p.ends_at,p.state,b.child_limit,b.voice_seconds,b.pronunciation_attempts,
+          (SELECT count(*) FROM lolo_children c WHERE c.parent_id=p.id),
+          (SELECT COALESCE(sum(u.units),0) FROM lolo_billing_test_usage u WHERE u.parent_id=p.id AND u.month=%s AND u.feature='voice'),
+          (SELECT COALESCE(sum(u.units),0) FROM lolo_billing_test_usage u WHERE u.parent_id=p.id AND u.month=%s AND u.feature='pronunciation'),
+          (SELECT count(*) FROM lolo_offline_test_devices d WHERE d.parent_id=p.id AND d.revoked_at IS NULL)
+        FROM page p JOIN lolo_billing_plans b ON b.id=p.plan ORDER BY p.email,p.id""",
+        (query,plan,plan,status,status,status,offset,month,month)).fetchall()
+        return {"testOnly":True,"asOf":now.isoformat(),"usageMonth":month.isoformat(),"nextOffset":offset+25 if len(rows)>25 and offset+25<=1000 else None,
+            "subscribers":[{"email":r[0],"planId":r[1],"endsAt":r[2].isoformat() if r[2] else None,"status":r[3],"childLimit":r[4],"voiceLimit":r[5],"pronunciationLimit":r[6],
+                "childCount":r[7],"voiceReserved":r[8],"pronunciationReserved":r[9],"registeredNotRevoked":r[10]} for r in rows[:25]]}

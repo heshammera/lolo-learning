@@ -53,6 +53,7 @@ class AdminWebTests(unittest.TestCase):
         import pyotp
         self.assertEqual(self.request("/api/library")[0],401)
         self.assertEqual(self.request("/api/billing/analytics")[0],401)
+        self.assertEqual(self.request("/api/billing/subscribers",{"plan":"all","status":"all","query":"","offset":0})[0],401)
         self.assertEqual(self.request("/api/family-pilot/lookup",{"email":"test@example.test"})[0],401)
         self.assertEqual(self.request("/activity-engine.js")[0],401)
         self.assertEqual(self.request("/api/library",cookie="lolo_admin_session="+"a"*43)[0],401)
@@ -67,6 +68,7 @@ class AdminWebTests(unittest.TestCase):
         cookie=cookie.split(";",1)[0]
         self.assertEqual(self.request("/api/session",cookie=cookie)[0],200)
         self.assertEqual(self.request("/api/billing/analytics",cookie=cookie)[0],403)
+        self.assertEqual(self.request("/api/billing/subscribers",{"plan":"all","status":"all","query":"","offset":0},cookie=cookie)[0],403)
         self.assertEqual(self.request("/api/family-pilot/lookup",{"email":"test@example.test"},cookie=cookie)[0],403)
         status,_,body=self.request("/api/library",cookie=cookie)
         self.assertEqual(status,200)

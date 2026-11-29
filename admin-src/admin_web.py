@@ -235,6 +235,12 @@ class Handler(BaseHTTPRequestHandler):
                 if self.path.endswith("/disable") and set(body)=={"id"}:
                     return self.reply(200,billing_grants.disable_trial(*args,body["id"]))
                 raise FamilyError(400,"Invalid fields.")
+            if self.path=="/api/billing/subscribers":
+                self.server.store.inspect(self.token(),"billing:manage")
+                if self.server.billing_store is None:raise FamilyError(503,"Billing disabled.")
+                body=self.json_body()
+                if set(body)!={"plan","status","query","offset"}:raise FamilyError(400,"Invalid fields.")
+                return self.reply(200,billing_analytics.subscribers(self.server.billing_store,self.server.store,self.token(),body["plan"],body["status"],body["query"],body["offset"]))
             if self.path=="/api/billing/plan":
                 self.server.store.inspect(self.token(),"billing:manage")
                 if self.server.billing_store is None:raise FamilyError(503,"Billing disabled.")

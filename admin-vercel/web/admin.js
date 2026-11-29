@@ -173,7 +173,11 @@ async function draftAction(save){
   }finally{draftBusy=false;$('visualEditor').disabled=false;buttons.forEach(b=>b.disabled=false);}
 }
 $('checkDraft').onclick=()=>draftAction(false);$('saveDraft').onclick=()=>draftAction(true);
+function clearSubscribers(){
+  $('subscriberResults').replaceChildren();$('subscriberStatus').textContent='';$('subscriberNext').disabled=true;subscriberNext=null;
+}
 function clearBilling(){
+  clearSubscribers();$('subscriberQuery').value='';$('subscriberPlan').value='all';$('subscriberState').value='all';
   $('analyticsMetrics').replaceChildren();$('analyticsStatus').textContent='';
   clearRemoteConfig();
   $('discountSecret').textContent='';$('discountCampaign').value='';$('discountHistory').replaceChildren();
@@ -210,6 +214,33 @@ $('analyticsRefresh').onclick=()=>grantTask(async g=>{
     $('analyticsStatus').textContent='آخر تحديث '+new Date(r.asOf).toLocaleString('ar-EG')+' · شهر الحجوزات UTC: '+r.usageMonth.slice(0,7);
   }catch(e){if(g===generation)$('analyticsStatus').textContent='تعذر تحميل الإحصائيات.';throw e;}
 });
+let subscriberNext=null,subscriberGeneration=0;
+for(const id of ['subscriberQuery','subscriberPlan','subscriberState'])$(id).oninput=()=>{subscriberGeneration++;clearSubscribers();};
+async function loadSubscribers(offset){
+  const view=++subscriberGeneration;clearSubscribers();
+  const filters={query:$('subscriberQuery').value.trim(),plan:$('subscriberPlan').value,status:$('subscriberState').value,offset};
+  await grantTask(async g=>{
+    $('subscriberStatus').textContent='جاري التحميل';
+    try{
+      const r=await api('/api/billing/subscribers',filters);
+      if(g!==generation||view!==subscriberGeneration)return;
+      if(r.testOnly!==true||!Array.isArray(r.subscribers)||r.subscribers.length>25)throw Error('Invalid directory');
+      const labels={active:'نشط',expiring:'ينتهي خلال 7 أيام',expired:'منتهي أو ملغى سابقًا',free:'مجاني'};
+      for(const s of r.subscribers){
+        const row=document.createElement('article'),h=document.createElement('strong'),p=document.createElement('p'),u=document.createElement('p');
+        h.textContent=s.email+' · '+s.planId.toUpperCase()+' · '+(labels[s.status]||'غير معروف');
+        p.textContent=(s.endsAt?'الانتهاء: '+new Date(s.endsAt).toLocaleString('ar-EG')+' · ':'')+'ملفات الطلاب '+s.childCount+' / حد الباقة '+s.childLimit+' · الأجهزة غير الملغاة '+s.registeredNotRevoked;
+        u.textContent='حجز الصوت: '+s.voiceReserved+' / '+s.voiceLimit+' ثانية · حجز النطق: '+s.pronunciationReserved+' / '+s.pronunciationLimit;
+        const b=document.createElement('button');b.type='button';b.textContent='فتح التفعيل اليدوي';b.onclick=()=>{if(g!==generation||view!==subscriberGeneration||!identity?.permissions.includes('billing:manage'))return;clearGrant();$('grantEmail').value=s.email;$('grantLookup').click();};
+        row.append(h,p,u,b);$('subscriberResults').append(row);
+      }
+      subscriberNext=Number.isInteger(r.nextOffset)?r.nextOffset:null;$('subscriberNext').disabled=subscriberNext===null;
+      $('subscriberStatus').textContent='نتائج '+r.subscribers.length+' · شهر الحجوزات UTC: '+r.usageMonth.slice(0,7);
+    }catch(e){if(g===generation&&view===subscriberGeneration)$('subscriberStatus').textContent='تعذر تحميل دليل المشتركين التجريبي.';throw e;}
+  });
+}
+$('subscriberSearch').onclick=()=>loadSubscribers(0);
+$('subscriberNext').onclick=()=>{if(subscriberNext!==null)loadSubscribers(subscriberNext);};
 let billingBusy=false;
 const billingFields=[['monthlyMinor','السعر الشهري (قرش)',0,100000000],['yearlyMinor','السعر السنوي (قرش)',0,100000000],['childLimit','عدد الطلاب',1,12],['voiceSecondsMonthly','ثواني المحادثة شهريًا',0,360000],['pronunciationAttemptsMonthly','محاولات النطق شهريًا',0,10000]];
 async function loadBilling(){
