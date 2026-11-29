@@ -226,9 +226,13 @@ $('sourceInspect').onclick=async()=>{
     status.textContent='جارٍ تجهيز الملف…';
     const bytes=new Uint8Array(await file.arrayBuffer());ensure();
     const hash=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),b=>b.toString(16).padStart(2,'0')).join('');ensure();
-    // Preserve the existing compact request for small Word files only.
+    const caps=await api('/api/draft/source/capabilities');ensure();
+    if(bytes.length>caps.maxBytes){progress.hidden=true;status.textContent='رفع الملفات الكبيرة لم يُفعّل بعد على خادم الإدارة. الحد الحالي 512 كيلوبايت.';return;}
     let result;
-    if(kind==='docx'&&bytes.length<=512*1024){result=await api('/api/draft/source',{kind,data:encodeBytes(bytes)});}
+    if(bytes.length<=512*1024&&(kind==='docx'||!caps.largeUploads)){
+      result=await api('/api/draft/source',{kind,data:encodeBytes(bytes)});
+      if(result.nextPage!=null){progress.hidden=true;status.textContent='يتطلب PDF الذي يتجاوز 25 صفحة تفعيل معالجة المستندات الكبيرة.';return;}
+    }
     else{
       const upload=await api('/api/draft/source/begin',{kind,size:bytes.length,sha256:hash});uid=upload.id;ensure();sourceUpload=uid;
       if(upload.chunkSize!==1024*1024)throw Error('Unexpected upload size');

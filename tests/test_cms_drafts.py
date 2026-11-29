@@ -45,7 +45,7 @@ class DraftTests(unittest.TestCase):
     def test_large_source_upload_integrity_permission_and_cleanup(self):
         import base64,hashlib
         from unittest.mock import patch
-        from source_uploads import handle,CHUNK
+        from source_uploads import handle,CHUNK,capabilities
         editor,teacher,owner=self.tokens
         raw=(b"synthetic document upload "*450000)[:10*CHUNK]
         self.assertEqual(len(raw),10*CHUNK)
@@ -53,6 +53,8 @@ class DraftTests(unittest.TestCase):
         def denied(fn,status):
             with self.assertRaises(FamilyError) as err:fn()
             self.assertEqual(err.exception.status,status)
+        self.assertEqual(capabilities(self.store,editor),{"largeUploads":True,"maxBytes":10*CHUNK,"maxPdfPages":200})
+        denied(lambda:capabilities(self.store,teacher),403)
         spec={"kind":"pdf","size":len(raw),"sha256":hashlib.sha256(raw).hexdigest()}
         denied(lambda:call(teacher,"begin",spec),403)
         denied(lambda:call(editor,"begin",{**spec,"size":10*CHUNK+1}),400)

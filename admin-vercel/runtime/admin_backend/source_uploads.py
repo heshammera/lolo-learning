@@ -9,6 +9,13 @@ from .admin_identity import FamilyError
 CHUNK=1024*1024
 FIELDS={"begin":{"kind","size","sha256"},"chunk":{"id","part","data"},"extract":{"id","start"},"cancel":{"id"}}
 
+def capabilities(store,token):
+    """Read-only readiness check. Never migrate from a web request."""
+    with store.connect() as db:
+        store.authorize(db,token,"curriculum:edit")
+        ready=db.execute("SELECT to_regclass('lolo_cms_source_uploads') IS NOT NULL AND to_regclass('lolo_cms_source_chunks') IS NOT NULL").fetchone()[0]
+    return {"largeUploads":bool(ready),"maxBytes":MAX_BYTES if ready else 512*1024,"maxPdfPages":MAX_PAGES if ready else PAGE_BATCH}
+
 def ident(value):
     try:
         if not isinstance(value,str) or str(uuid.UUID(value))!=value:raise ValueError()

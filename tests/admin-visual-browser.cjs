@@ -6,12 +6,13 @@ const validator=require('../admin-src/cms-validate.cjs');
 (async()=>{
  const browser=await chromium.launch({headless:true});
  try{
-  const page=await browser.newPage({viewport:{width:1280,height:900}});const errors=[];let saved=null,revision=0,ownerMode=false,sourceParts=[],sourceHash=null,sourceCancelled=false;
+  const page=await browser.newPage({viewport:{width:1280,height:900}});const errors=[];let saved=null,revision=0,ownerMode=false,sourceParts=[],sourceHash=null,sourceCancelled=false,largeSourceEnabled=true;
   page.on('pageerror',e=>errors.push(e.message));page.on('dialog',d=>d.accept());
   await page.route('http://127.0.0.1:4180/**',async route=>{
     const url=new URL(route.request().url()).pathname;
     const files={'/':'admin-src/web/index.html','/admin.css':'admin-src/web/admin.css','/admin.js':'admin-src/web/admin.js','/cms-editor.js':'admin-src/web/cms-editor.js','/activity-engine.js':'activity-engine.js'};
     if(files[url])return route.fulfill({path:path.resolve(__dirname,'..',files[url]),contentType:url==='/'?'text/html':url.endsWith('.css')?'text/css':'application/javascript'});
+    if(url==='/api/draft/source/capabilities')return route.fulfill({json:{largeUploads:largeSourceEnabled,maxBytes:largeSourceEnabled?10*1024*1024:512*1024,maxPdfPages:largeSourceEnabled?200:25}});
     if(url==='/api/session')return route.fulfill({json:{role:ownerMode?'owner':'content-manager',permissions:['library:read','curriculum:read','curriculum:edit',...(ownerMode?['curriculum:publish']:[])]}});
     if(url==='/api/library')return route.fulfill({json:{activities:library.query()}});
     if(url==='/api/drafts')return route.fulfill({json:{drafts:saved?[{id:ownerMode?'11111111-1111-4111-8111-111111111111':'test-draft',revision,title:saved.title}]:[]}});
@@ -48,6 +49,12 @@ const validator=require('../admin-src/cms-validate.cjs');
   await page.waitForFunction(()=>!document.querySelector('#sourceInspect').disabled);
   assert.equal(sourceCancelled,true);
   await page.locator('#sourceClear').click();
+  largeSourceEnabled=false;
+  await page.locator('#sourceFile').setInputFiles({name:'large-disabled.pdf',mimeType:'application/pdf',buffer:Buffer.alloc(600*1024,65)});
+  await page.locator('#sourceInspect').click();
+  await page.waitForFunction(()=>document.querySelector('#sourceStatus').textContent.includes('لم يُفعّل'));
+  assert.equal(await page.locator('#sourceBlocks details').count(),0);
+  await page.locator('#sourceClear').click();largeSourceEnabled=true;
   const imported=await page.locator('#draftJson').evaluate(el=>JSON.parse(el.value));
   imported.title='منهج مستورد تجريبي';
   const file=page.locator('#importFile');
