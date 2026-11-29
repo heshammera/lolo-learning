@@ -8,11 +8,10 @@ from http.cookies import SimpleCookie,CookieError
 from http.server import BaseHTTPRequestHandler
 from urllib.parse import urlsplit,parse_qs
 ROOT=Path(__file__).resolve().parents[1]/"runtime"
-sys.path.insert(0,str(ROOT))
-sys.path.insert(0,str(ROOT/"admin-src"))
-from admin_identity import AdminStore, FamilyError
-from cms_drafts import Drafts
-from hosted_validator import library
+sys.path.insert(0,str(ROOT.parent))
+from runtime.admin_backend.admin_identity import AdminStore, FamilyError
+from runtime.admin_backend.cms_drafts import Drafts
+from runtime.admin_backend.hosted_validator import library
 
 COOKIE="__Host-lolo_admin_session"
 CSP="default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'; object-src 'none'"
