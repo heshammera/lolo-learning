@@ -96,6 +96,9 @@ def dispatch(store,body,token):
 
 
 TEACHER_SHAPES={
+    "authorChildren":{"action"},
+    "authorList":{"action"},
+    "authorQuiz":{"action","childId","title","instructions","dueAt","items","operationId"},
     "login":{"action","email","password","code"},
     "list":{"action"},
     "image":{"action","submissionId"},
@@ -127,6 +130,11 @@ def teacher_dispatch(store,admin,body,token):
     if action=="logout":
         admin.logout(token)
         return {"ok":True}
+    if action in ("authorChildren","authorList","authorQuiz"):
+        import homework_authoring as author
+        if action=="authorChildren":return author.list_children(store,admin,token)
+        if action=="authorList":return author.list_authored(store,admin,token)
+        return author.create_quiz(store,admin,token,body["childId"],body["title"],body["instructions"],body["dueAt"],body["items"],body["operationId"])
     with store.connect() as db:
         rows=db.execute("""SELECT s.id,s.assignment_id,s.created_at,r.outcome FROM lolo_homework_submissions s
             JOIN lolo_homework_review_grants g ON g.child_id=s.child_id AND g.assignment_id=s.assignment_id
