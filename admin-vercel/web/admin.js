@@ -197,14 +197,16 @@ async function draftAction(save){
   }finally{draftBusy=false;$('visualEditor').disabled=false;buttons.forEach(b=>b.disabled=false);}
 }
 $('checkDraft').onclick=()=>draftAction(false);$('saveDraft').onclick=()=>draftAction(true);
-function resetSourceReview(){reviewRows=[];reviewMeta=null;$('sourceReview').hidden=true;$('sourceSearch').value='';$('sourceFilter').value='all';$('sourceReviewCount').textContent='';$('sourceBlocks').replaceChildren();}
+function resetSourceReview(){reviewRows=[];reviewMeta=null;resetSourceAuthor();$('sourceReview').hidden=true;$('sourceSearch').value='';$('sourceFilter').value='all';$('sourceReviewCount').textContent='';$('sourceBlocks').replaceChildren();}
 function clearSource(){
-  resetSourceReview();
+  resetSourceReview();$('sourceReviewFile').value='';$('sourceOriginalFile').value='';$('sourceRestoreStatus').textContent='';
   sourceEpoch++;const uid=sourceUpload;sourceUpload=null;if(uid&&identity)api('/api/draft/source/cancel',{id:uid}).catch(()=>{});$('sourceProgress').hidden=true;$('sourceProgress').value=0;$('sourceFile').value='';$('sourceStatus').textContent='';$('sourceBlocks').replaceChildren();
 }
 $('sourceClear').onclick=clearSource;
 $('sourceFile').onchange=()=>{resetSourceReview();sourceEpoch++;const uid=sourceUpload;sourceUpload=null;if(uid&&identity)api('/api/draft/source/cancel',{id:uid}).catch(()=>{});$('sourceProgress').hidden=true;$('sourceStatus').textContent='';$('sourceBlocks').replaceChildren();};
 const sourceWarnings={
+  OCR_IMPORTED_REVIEW:'نص OCR مصحح في تقرير خارجي؛ أعد مقارنته بالمصدر.',
+  IMPORTED_REPORT_REVIEW:'التقرير المستعاد غير موقّع؛ تطابق البصمة لا يثبت صحة النص.',
   REPLACEMENT_CHARACTER:'يوجد رمز بديل؛ تحقق من الحروف غير المقروءة.',
   MATH_REVIEW:'توجد معادلة رياضية تحتاج مقارنة مع الأصل.',
   PDF_LAYOUT_REVIEW:'راجع ترتيب النص العربي والأعمدة والجداول والمعادلات والصور مع صفحات PDF الأصلية.',
@@ -226,6 +228,7 @@ function filterSourceReview(){
     row.element.hidden=!match;if(match)shown++;
   }
   $('sourceReviewCount').textContent='المعروض '+shown+' / '+reviewRows.length+' · راجعت '+checked+' · تنبيهات خاصة '+flagged;
+  updateSourceReferences();
 }
 $('sourceSearch').oninput=filterSourceReview;$('sourceFilter').onchange=filterSourceReview;
 function addSourceReviewBlock(b,box){
@@ -256,6 +259,89 @@ $('sourceReport').onclick=()=>{
   const report={format:1,reviewOnly:true,source:reviewMeta,blocks:reviewRows.map(row=>({...row.data,manuallyCompared:row.checked}))};
   const url=URL.createObjectURL(new Blob([JSON.stringify(report,null,2)],{type:'application/json'}));
   const a=document.createElement('a');a.href=url;a.download='lolo-source-review.json';document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);
+};
+function resetSourceAuthor(){
+  $('sourceReference').replaceChildren(new Option('اختر جزءًا قارنتَه بالأصل',''));
+  for(const id of ['sourceLessonTitle','sourceGoal','sourceQuestion','sourceAnswer'])$(id).value='';
+  $('sourceReferenceText').textContent='';$('sourceAuthorStatus').textContent='';$('sourceCreateDraft').disabled=true;
+}
+function selectedSourceRow(){
+  const value=$('sourceReference').value;if(value==='')return null;
+  const row=reviewRows[Number(value)];return row?.checked&&row.data.text.trim()?row:null;
+}
+function updateSourceReferences(){
+  const select=$('sourceReference'),previous=select.value;
+  select.replaceChildren(new Option('اختر جزءًا قارنتَه بالأصل',''));
+  reviewRows.forEach((row,i)=>{if(row.checked&&row.data.text.trim())select.add(new Option(row.data.ref+' — '+row.data.text.slice(0,65),String(i)));});
+  if(Array.from(select.options).some(o=>o.value===previous))select.value=previous;
+  const row=selectedSourceRow();
+  $('sourceReferenceText').textContent=row?.data.text||'';
+  $('sourceCreateDraft').disabled=!row;
+}
+$('sourceReference').onchange=()=>{
+  const row=selectedSourceRow();$('sourceReferenceText').textContent=row?.data.text||'';
+  $('sourceCreateDraft').disabled=!row;
+  if(row?.data.kind==='heading'&&!$('sourceLessonTitle').value)$('sourceLessonTitle').value=row.data.text.trim().slice(0,200);
+};
+function normalizeReviewReport(report){
+  const object=o=>o&&typeof o==='object'&&!Array.isArray(o);
+  const bounded=(v,n)=>typeof v==='string'&&v.length<=n;
+  if(!object(report)||report.format!==1||report.reviewOnly!==true||!object(report.source)||!Array.isArray(report.blocks)||!report.blocks.length||report.blocks.length>2500)throw Error('Invalid review');
+  const ocr=report.method==='local-ocr',src=report.source,format=ocr?src.kind:src.format;
+  if(!['pdf','docx','image'].includes(format)||(!ocr&&format==='image')||!bounded(src.sha256,64)||!/^[a-f0-9]{64}$/.test(src.sha256))throw Error('Invalid source');
+  const refs=new Set();let chars=0;
+  const blocks=report.blocks.map(b=>{
+    if(!object(b)||!bounded(b.ref,100)||!(/^(?:page:[1-9][0-9]{0,2}(?:\/region:(?:top|bottom|left|right|whole))?|block:[1-9][0-9]{0,4}(?:\/row:[1-9][0-9]{0,4})?)$/.test(b.ref))||refs.has(b.ref))throw Error('Invalid reference');
+    refs.add(b.ref);
+    const text=ocr?b.corrected:b.text,kind=ocr?'page':b.kind;
+    if(!bounded(text,500000)||!['page','heading','paragraph','table-row'].includes(kind)||ocr&&(b.manuallyCompared!==true||!bounded(b.raw,500000)))throw Error('Invalid text');
+    chars+=text.length+(ocr?b.raw.length:0);if(chars>500000)throw Error('Text limit');
+    const flags=ocr?['OCR_IMPORTED_REVIEW']:Array.isArray(b.flags)?b.flags.filter(f=>typeof f==='string'&&Object.hasOwn(sourceWarnings,f)).slice(0,10):[];
+    const row={ref:b.ref,kind,text,flags};
+    if(kind==='table-row'&&Array.isArray(b.cells)){
+      if(b.cells.length>64||!b.cells.every(v=>bounded(v,500000)))throw Error('Invalid cells');
+      chars+=b.cells.reduce((n,v)=>n+v.length,0);if(chars>1000000)throw Error('Cell limit');
+      row.cells=b.cells;
+    }
+    return row;
+  });
+  return {meta:{format,sha256:src.sha256,warnings:['IMPORTED_REPORT_REVIEW'],totalPages:Number.isInteger(ocr?src.pages:src.totalPages)?(ocr?src.pages:src.totalPages):null},blocks};
+}
+$('sourceRestore').onclick=async()=>{
+  if(!canImport()||sourceBusy)return;
+  const report=$('sourceReviewFile').files[0],original=$('sourceOriginalFile').files[0],status=$('sourceRestoreStatus');
+  if(!report||!original||report.size<1||report.size>4*1024*1024||original.size<1||original.size>10*1024*1024){status.textContent='اختر التقرير (حتى 4 ميجابايت) والمصدر الأصلي (حتى 10 ميجابايت).';return;}
+  const g=generation,epoch=++sourceEpoch;sourceBusy=true;$('sourceRestore').disabled=true;status.textContent='جارٍ فحص التقرير والبصمة…';
+  try{
+    const normalized=normalizeReviewReport(JSON.parse((await report.text()).replace(/^\uFEFF/,'')));
+    const originalHash=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',await original.arrayBuffer())),b=>b.toString(16).padStart(2,'0')).join('');
+    if(g!==generation||epoch!==sourceEpoch||!identity?.permissions.includes('curriculum:edit'))return;
+    if(originalHash!==normalized.meta.sha256){status.textContent='بصمة المصدر لا تطابق التقرير؛ لم تُستعد أي بيانات.';return;}
+    resetSourceReview();reviewMeta=normalized.meta;
+    for(const b of normalized.blocks)addSourceReviewBlock(b,$('sourceBlocks'));
+    $('sourceReview').hidden=false;filterSourceReview();
+    status.textContent='تمت استعادة '+reviewRows.length+' جزء. تطابقت بصمة الملف فقط؛ أعد مقارنة النص بالأصل.';
+  }catch(e){if(g===generation&&epoch===sourceEpoch)status.textContent='تقرير غير صالح أو يتجاوز الحدود؛ لم يُستعد المحتوى.';}
+  finally{sourceBusy=false;$('sourceRestore').disabled=false;}
+};
+$('sourceCreateDraft').onclick=async()=>{
+  if(!canImport()||sourceBusy)return;
+  const row=selectedSourceRow(),status=$('sourceAuthorStatus');
+  const title=$('sourceLessonTitle').value.trim(),goal=$('sourceGoal').value.trim(),prompt=$('sourceQuestion').value.trim(),answer=$('sourceAnswer').value;
+  if(!row||!title||!goal||!prompt||!['true','false'].includes(answer)){status.textContent='راجع الجزء وأدخل عنوانًا وهدفًا وسؤالًا وحدد الإجابة.';return;}
+  let prior;try{prior=JSON.parse($('draftJson').value);}catch{prior=sampleCurriculum();}
+  const content={schemaVersion:1,subjectId:prior.subjectId,gradeId:prior.gradeId,title,units:[{id:'unit-1',title,lessons:[{id:'lesson-1',title,goal,activities:[{id:'activity-1',type:'true-false',version:1,prompt,config:{answer:answer==='true'}}]}]}]};
+  if(!confirmDiscard())return;
+  const g=generation,epoch=sourceEpoch,baseline=$('draftJson').value;draftBusy=true;$('sourceCreateDraft').disabled=true;$('visualEditor').disabled=true;
+  try{
+    const result=await api('/api/draft/check',{content});
+    if(g!==generation||epoch!==sourceEpoch||baseline!==$('draftJson').value)return;
+    if(result.valid!==true){status.textContent='المحتوى غير متوافق مع المحرك؛ راجع الحقول.';return;}
+    setDraft({content});draftBaseline='';
+    $('draftStatus').textContent='تم فتح مسودة درس جديدة غير محفوظة من إدخال المحرر. راجع المادة والصف والمحتوى قبل الحفظ.';
+    $('draftStatus').scrollIntoView({block:'nearest'});status.textContent='تم فتح المسودة؛ لم يتم الحفظ أو النشر.';
+  }catch{if(g===generation)status.textContent='تعذر فحص المسودة.';}
+  finally{draftBusy=false;$('visualEditor').disabled=false;updateSourceReferences();}
 };
 function encodeBytes(bytes){let binary='';for(let i=0;i<bytes.length;i+=8192)binary+=String.fromCharCode(...bytes.subarray(i,i+8192));return btoa(binary);}
 $('sourceInspect').onclick=async()=>{
