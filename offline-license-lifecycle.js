@@ -9,8 +9,10 @@
   function clear(){generation++;}
   async function renew(scope,{register=false}={}){
    if(busy)return fail('BUSY');
-   if(!allowed()||!scope||![scope.parentId,scope.deviceId,scope.childId].every(v=>typeof v==='string'&&uuid.test(v)))return fail('PARENT_REQUIRED');
-   busy=true;const g=generation;const current=()=>g===generation&&allowed();
+   if(allowed()!==true||!scope||![scope.parentId,scope.deviceId,scope.childId].every(v=>typeof v==='string'&&uuid.test(v)))return fail('PARENT_REQUIRED');
+   // Snapshot scope before asynchronous work; callers must invalidate on profile/session change.
+   scope=Object.freeze({parentId:scope.parentId,deviceId:scope.deviceId,childId:scope.childId});
+   busy=true;const g=generation;const current=()=>g===generation&&allowed()===true;
    try{
     const id=await device.publicKey();
     if(!current()||id?.testOnly!==true||typeof id.publicSpki!=='string'||!digest.test(id.deviceKeySha256))return fail('DEVICE_UNAVAILABLE');
@@ -19,7 +21,10 @@
      if(!current())return fail('SESSION_CHANGED');
      const checked=await verifier.verifyStatus(status,keys,{...scope,deviceKeySha256:id.deviceKeySha256},{subtle});
      if(!current()||!checked.valid)return fail('INVALID_STATUS');
-     if(checked.status==='denied')return await vault.deny(scope,status);
+     if(checked.status==='denied'){
+      const denied=await vault.deny(scope,status);
+      return current()?denied:fail('SESSION_CHANGED');
+     }
     }
     const c=await request({action:'licenseBegin',deviceId:scope.deviceId,publicSpki:id.publicSpki});
     if(!current()||c?.testOnly!==true||!uuid.test(c.challengeId)||typeof c.message!=='string')return fail('INVALID_CHALLENGE');
@@ -29,7 +34,8 @@
     if(!current()||proof?.testOnly!==true||typeof proof.signature!=='string')return fail('PROOF_UNAVAILABLE');
     const envelope=await request({action:'licenseComplete',challengeId:c.challengeId,signature:proof.signature});
     if(!current())return fail('SESSION_CHANGED');
-    return await vault.install(scope,envelope);
+    const installed=await vault.install(scope,envelope);
+    return current()?installed:fail('SESSION_CHANGED');
    }catch{return fail('RECONNECT_FAILED');}finally{busy=false;}
   }
   return Object.freeze({renew,clear});

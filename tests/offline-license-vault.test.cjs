@@ -1,6 +1,6 @@
 const assert=require('node:assert/strict');
 const {test}=require('node:test'),{webcrypto,randomUUID}=require('node:crypto');
-const {create}=require('../offline-license-vault.js');
+const {create,createFeatureGate}=require('../offline-license-vault.js');
 test('verified format 2 lease, high water, scope, expiry and failed writes',async()=>{
  const {subtle}=webcrypto,key=await subtle.generateKey({name:'ECDSA',namedCurve:'P-256'},true,['sign','verify']);
  const pub=await subtle.exportKey('jwk',key.publicKey),keys={'test-ci':pub},scope={parentId:randomUUID(),deviceId:randomUUID(),childId:randomUUID()},hash='a'.repeat(64);
@@ -12,13 +12,60 @@ test('verified format 2 lease, high water, scope, expiry and failed writes',asyn
  assert.equal((await client.check(scope)).code,'NO_LICENSE');
  const first=await envelope(1);assert.equal((await client.install(scope,first)).valid,true);assert.equal(revision,1);
  const second=await envelope(2);assert.equal((await client.install(scope,second)).valid,true);assert.equal(revision,2);
+ let gateScope=scope,enabled=true;
+ const gate=createFeatureGate({client,activeScope:()=>gateScope,enabled:()=>enabled});
+ assert.equal((await gate.decide('full-curricula')).allowed,true);
+ assert.equal((await gate.decide('voice')).code,'ONLINE_OR_UNKNOWN');
+ assert.equal((await gate.decide('homework')).allowed,false);
+ enabled=false;assert.equal((await gate.decide('advanced-tests')).code,'TEST_GATE_DISABLED');
+ assert.equal((await gate.decide('basic-tests')).allowed,true);enabled=true;
+ gateScope={...scope,childId:randomUUID()};assert.equal((await gate.decide('advanced-tests')).code,'WRONG_SCOPE');gateScope=scope;
  assert.equal((await client.install(scope,first)).code,'STALE_LICENSE');
  assert.equal((await client.install(scope,await envelope(2))).code,'SEQUENCE_CONFLICT');
  assert.equal((await client.check({...scope,parentId:randomUUID()})).code,'WRONG_VAULT_SCOPE');
  assert.equal((await client.check({...scope,childId:randomUUID()})).code,'WRONG_SCOPE');
  now+=100;assert.equal((await client.check(scope)).valid,true);assert.equal(state.lastSeenAt,now);
  now-=70;assert.equal((await client.check(scope)).code,'CLOCK_ROLLBACK');
- now=1700001001;assert.equal((await client.check(scope)).code,'EXPIRED');assert.equal(state.lastSeenAt,now);
+ now=1700001001;assert.equal((await gate.decide('advanced-tests')).code,'EXPIRED');assert.equal(state.lastSeenAt,now);
  now=1700000900;assert.equal((await client.check(scope)).code,'CLOCK_ROLLBACK');
  now=1700001002;broken=true;assert.equal((await client.check(scope)).code,'VAULT_UNAVAILABLE');
+});
+
+test('gate rejects concurrent or stale scope checks and never caches approval',async()=>{
+ const scope={parentId:randomUUID(),deviceId:randomUUID(),childId:randomUUID()};
+ let active=scope,resolve,calls=0,enabled=true;
+ const client={check:()=>{calls++;return new Promise(r=>resolve=r);}};
+ const gate=createFeatureGate({client,activeScope:()=>active,enabled:()=>enabled});
+ const success={valid:true,testOnly:true,planId:'family',features:['full-curricula','advanced-tests'],expiresAt:1700001000};
+ const pending=gate.decide('full-curricula');
+ assert.equal((await gate.decide('advanced-tests')).code,'BUSY');
+ active={...scope,childId:randomUUID()};resolve(success);
+ assert.equal((await pending).code,'SCOPE_CHANGED');
+ active=scope;const next=gate.decide('full-curricula');gate.invalidate();resolve(success);
+ assert.equal((await next).code,'SCOPE_CHANGED');
+ const good=gate.decide('full-curricula');resolve(success);assert.equal((await good).allowed,true);
+ const revoked=gate.decide('full-curricula');resolve({valid:false,code:'REVOKED',testOnly:true});
+ assert.equal((await revoked).code,'REVOKED');assert.equal(calls,4);
+ const online=await gate.decide('cloud-sync');assert.equal(online.allowed,false);
+ const malformed=gate.decide('full-curricula');resolve({...success,testOnly:false});assert.equal((await malformed).allowed,false);
+ const stale=gate.decide('advanced-tests');enabled=false;resolve(success);assert.equal((await stale).code,'SCOPE_CHANGED');
+});
+test('signed denial persists and blocks feature checks until a newer lease',async()=>{
+ const {subtle}=webcrypto,key=await subtle.generateKey({name:'ECDSA',namedCurve:'P-256'},true,['sign','verify']);
+ const keys={'test-ci':await subtle.exportKey('jwk',key.publicKey)},scope={parentId:randomUUID(),deviceId:randomUUID(),childId:randomUUID()},hash='a'.repeat(64);
+ let now=1700000000,state=null,revision=0;
+ const vault={readState:async()=>({testOnly:true,state:structuredClone(state),revision,now}),compareAndSet:async({expectedRevision,state:next})=>{assert.equal(expectedRevision,revision);state=structuredClone(next);return {testOnly:true,revision:++revision};}};
+ const device={publicKey:async()=>({testOnly:true,deviceKeySha256:hash})};
+ async function sign(p){const raw=Buffer.from(JSON.stringify(p));return {keyId:'test-ci',payload:raw.toString('base64url'),signature:Buffer.from(await subtle.sign({name:'ECDSA',hash:'SHA-256'},key.privateKey,raw)).toString('base64url')};}
+ const lease=sequence=>sign({format:2,audience:'lolo-offline-test',testOnly:true,licenseId:randomUUID(),...scope,childIds:[scope.childId],deviceKeySha256:hash,planId:'plus',features:['advanced-review','advanced-tests','full-curricula','local-progress'],issuedAt:now,expiresAt:now+1000,subscriptionEndsAt:now+1000,sequence,childId:undefined});
+ const client=create({vault,device,keys,subtle});const gate=createFeatureGate({client,activeScope:()=>scope,enabled:()=>true});
+ const first=await lease(1);assert.equal((await client.install(scope,first)).valid,true);
+ const status=await sign({format:1,audience:'lolo-offline-status-test',testOnly:true,parentId:scope.parentId,deviceId:scope.deviceId,deviceKeySha256:hash,sequence:1,issuedAt:now,status:'denied'});
+ assert.equal((await client.deny(scope,status)).code,'REVOKED');
+ assert.equal((await gate.decide('full-curricula')).code,'REVOKED');
+ assert.equal((await client.install(scope,first)).code,'REVOKED');
+ const reloaded=create({vault,device,keys,subtle});
+ assert.equal((await reloaded.check(scope)).code,'REVOKED');
+ assert.equal((await reloaded.install(scope,await lease(2))).valid,true);
+ assert.equal((await gate.decide('advanced-review')).allowed,true);
 });
