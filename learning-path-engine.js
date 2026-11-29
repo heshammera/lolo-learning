@@ -54,7 +54,32 @@
   function mayRecordTurn(turnId, gradedTurnId) {
     return Number.isInteger(turnId) && turnId > 0 && turnId !== gradedTurnId;
   }
-  const api = Object.freeze({build, validate, current, advance, transition, mayRecordTurn});
+  // Read-only presentation derived from the validated, saved plan and
+  // existing completion records. No new award ledger or mastery updates.
+  function journey(path,lessons,version,completed=[]){
+    if(!Array.isArray(lessons)||!Array.isArray(completed)||!validate(path,lessons,version))return null;
+    const selected=select(lessons,path),ids=new Set(completed.filter(id=>typeof id==='string'));
+    const skipped=new Set(path.skippedLessonIds),steps=new Map(path.lessonIds.map((id,index)=>[id,index]));
+    const currentId=current(path),position=selected.findIndex(l=>l.id===currentId);
+    const start=Math.max(0,Math.min(selected.length-7,(position<0?selected.length-1:position)-2));
+    const nodes=selected.slice(start,start+7).map(l=>{
+      const index=steps.get(l.id);
+      return {id:l.id,title:l.title||l.focus||l.id,state:skipped.has(l.id)?'skipped':index<path.currentIndex?'done':index===path.currentIndex?'current':'next'};
+    });
+    const program=lessons.filter(l=>l.programId===path.programId);
+    const units=new Map();
+    for(const l of program){if(!units.has(l.unitId))units.set(l.unitId,[]);units.get(l.unitId).push(l.id);}
+    const completedCount=program.filter(l=>ids.has(l.id)).length;
+    const completedUnits=[...units.values()].filter(items=>items.length&&items.every(id=>ids.has(id))).length;
+    const badges=[
+      {id:'first',earned:completedCount>=1},
+      {id:'five',earned:completedCount>=5},
+      {id:'unit',earned:completedUnits>=1},
+      {id:'curriculum',earned:program.length>0&&completedCount===program.length}
+    ];
+    return {done:path.currentIndex,total:path.lessonIds.length,skipped:skipped.size,complete:path.status==='completed',before:start,after:Math.max(0,selected.length-start-nodes.length),nodes,badges,completedCount,completedUnits};
+  }
+  const api = Object.freeze({build, validate, current, advance, transition, mayRecordTurn, journey});
   if (typeof window !== 'undefined') window.LoloLearningPath = api;
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
 })();

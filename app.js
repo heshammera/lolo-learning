@@ -1244,7 +1244,39 @@ function applyPathChoice() {
   const first = pathEngine.current(plan);
   if (first) chooseLesson(first,'lesson',plan);
 }
+function renderJourney(){
+  const panel=$('#journeyPanel'),root=$('#journeySteps'),badges=$('#journeyBadges');
+  if(!panel||!root||!badges)return;
+  root.replaceChildren();badges.replaceChildren();panel.hidden=true;
+  if(invalidPath||!course||!storage.profiles.activeId||storage.profiles.selectedId()!==storage.profiles.activeId)return;
+  const saved=storage.getJSON(PATH_KEY,null);
+  const map=pathEngine.journey(saved,allLessons(),course.curriculumVersion,storage.getJSON('lolo-mastered',[]));
+  if(!map)return;
+  const progress=$('#journeyProgress');progress.max=Math.max(1,map.total);progress.value=map.total?map.done:1;
+  $('#journeySummary').textContent=map.complete?'الخطة اكتملت! 🎉':'اكتمل '+map.done+' من '+map.total+' درس';
+  $('#journeySkipped').textContent=map.skipped?'تم تخطي '+map.skipped+' درس مكتمل سابقًا':'';
+  const extra=count=>{const li=document.createElement('li');li.className='journey-more';li.textContent=count+' درس آخر في الخطة';root.append(li);};
+  const labels={done:['✓','اكتمل في الخطة'],skipped:['↪','تم تخطيه'],current:['★','الدرس الحالي'],next:['○','قادم']};
+  if(map.before)extra(map.before);
+  for(const n of map.nodes){
+    const li=document.createElement('li');li.className='journey-node';li.dataset.state=n.state;
+    if(n.state==='current')li.setAttribute('aria-current','step');
+    const icon=document.createElement('span');icon.className='journey-dot';icon.textContent=labels[n.state][0];icon.setAttribute('aria-hidden','true');
+    const copy=document.createElement('span'),name=document.createElement('strong'),state=document.createElement('small');name.textContent=n.title;state.textContent=labels[n.state][1];copy.append(name,state);li.append(icon,copy);root.append(li);
+  }
+  if(map.after)extra(map.after);
+  const awards={first:['🌱','أول خطوة'],five:['⭐','خمسة دروس'],unit:['🏅','وحدة مكتملة'],curriculum:['🏆','منهج مكتمل']};
+  for(const b of map.badges){
+    const li=document.createElement('li');li.className='journey-award';li.dataset.earned=String(b.earned);
+    const symbol=document.createElement('span');symbol.textContent=awards[b.id][0];symbol.setAttribute('aria-hidden','true');
+    const name=document.createElement('strong');name.textContent=awards[b.id][1];
+    const status=document.createElement('small');status.textContent=b.earned?'تم الإنجاز':'لسه قدامنا';
+    li.append(symbol,name,status);badges.append(li);
+  }
+  panel.hidden=false;
+}
 function renderPathStatus() {
+  renderJourney();
   const el = $('#pathStatus');
   const liveEl=$('#livePathStatus');
   if (invalidPath) { el.textContent = 'الخطة المحفوظة تحتاج مراجعة ولي الأمر.'; liveEl.textContent=el.textContent; return; }
@@ -1540,6 +1572,7 @@ function highlightBoardSpeech(transcript) {
 function updateProgress() {
   const lessons = allLessons();
   renderTopProgress(lessons);
+  renderJourney();
   $('#parentProgress').textContent = parentProgressSummary();
 }
 

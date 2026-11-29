@@ -237,6 +237,7 @@ html.lolo-background *::before,html.lolo-background *::after{animation-play-stat
         <p id="pathStatus" role="status" aria-live="polite"></p>
         <button class="dashboard-start" id="homeStart" type="button"><span class="home-action-icon" aria-hidden="true">▶</span><span>يلا نبدأ مع لولو</span><span aria-hidden="true">✨</span></button>
       </div>
+      <details id="journeyPanel" class="home-journey journey-panel" hidden><summary>🗺️ خريطة رحلتي والشارات</summary><p id="journeySummary" class="journey-summary"></p><progress id="journeyProgress" max="1" value="0" aria-label="الدروس المكتملة في الخطة"></progress><p id="journeySkipped" class="journey-note"></p><ol id="journeySteps" aria-label="محطات الخطة"></ol><h3>شارات المنهج</h3><p class="journey-note">الشارات حسب الدروس المكتملة المحفوظة.</p><ul id="journeyBadges" aria-label="شارات الإنجاز"></ul></details>
       <div class="home-discover">
         <h2 class="home-section-title">اختاري مغامرتك</h2>
         <div class="home-actions">
@@ -495,6 +496,29 @@ html.lolo-background *::before,html.lolo-background *::after{animation-play-stat
 #buddy.response-pop[data-response=correct] .buddy-brand-image{animation:lolo-response-pop .35s ease-out}
 @media(prefers-reduced-motion:reduce){#sessionFeedback.response-pop,#visualQuizFeedback.response-pop,#buddy.response-pop .buddy-brand-image{animation:none!important}}
 .lolo-background .response-pop,.lolo-background #buddy.response-pop .buddy-brand-image{animation:none!important}
+</style>
+<style>
+#journeyPanel[hidden]{display:none!important}
+.journey-panel summary{min-height:44px;display:list-item;cursor:pointer;font-size:16px;font-weight:800;color:#4b3378;line-height:1.6}
+.journey-panel summary:focus-visible{outline:3px solid #6745b8;outline-offset:3px;border-radius:8px}
+.journey-summary{margin:6px 0;font-size:14px;font-weight:800;color:#49356d}
+#journeyProgress{width:100%;height:12px;accent-color:#7955bc}
+.journey-note{font-size:12px;line-height:1.6;color:#615477;margin:6px 0}
+#journeySteps,#journeyBadges{list-style:none;padding:0;margin:10px 0;display:grid;gap:8px}
+.journey-node{display:flex;align-items:center;gap:10px;min-width:0;border:1px solid #e6dcf4;background:#faf8ff;border-radius:14px;padding:9px;color:#453565}
+.journey-node>span:last-child{min-width:0;display:grid;gap:3px;overflow-wrap:anywhere}
+.journey-node strong{font-size:13px}.journey-node small,.journey-award small{font-size:11px;color:#635579}
+.journey-dot{flex:0 0 32px;height:32px;display:grid;place-items:center;border-radius:50%;background:#eee7fa;font-weight:900}
+.journey-node[data-state=current]{border:2px solid #7955bc;background:#f1eaff;padding:8px}
+.journey-node[data-state=current] .journey-dot{background:#7955bc;color:#fff}
+.journey-node[data-state=done] .journey-dot{background:#d9f3e4;color:#235c40}
+.journey-more{font-size:12px;color:#65577b;padding-inline:12px}
+.journey-panel h3{font-size:15px;margin:14px 0 4px;color:#49356d}
+#journeyBadges{grid-template-columns:repeat(2,minmax(0,1fr))}
+.journey-award{min-width:0;display:grid;justify-items:center;text-align:center;gap:4px;padding:10px 5px;border-radius:16px;background:#f5f1f9;color:#55486d;border:1px solid #e6def0;overflow-wrap:anywhere}
+.journey-award>span{font-size:26px}.journey-award strong{font-size:12px}
+.journey-award[data-earned=true]{background:#fff6df;border-color:#e9d498;color:#654719}
+@media(max-width:350px){.journey-panel{padding:12px}.journey-node{gap:7px}}
 </style>
 <noscript><style>#loloBoot{display:none!important}</style><p>يحتاج لولو إلى تشغيل JavaScript.</p></noscript>
 <script src="/storage.js"></script>
