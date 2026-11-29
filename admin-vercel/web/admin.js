@@ -1,7 +1,7 @@
 'use strict';
 const $=id=>document.getElementById(id);
 const hosted=document.body.dataset.hosted==='true';
-let draftRows=[],importCandidate=null,sourceBusy=false,sourceEpoch=0,sourceUpload=null,reviewRows=[],reviewMeta=null;
+let draftRows=[],importCandidate=null,sourceBusy=false,sourceEpoch=0,sourceUpload=null,reviewRows=[],reviewMeta=null,sourceQueue=[],sourceQueueVersion=0,sourceMap=null;
 const MAX_IMPORT_BYTES=180*1024;
 let entries=[],identity=null,generation=0,draftId=null,draftRevision=0,draftBusy=false,draftBaseline='',draftState='draft',editorReady=false;
 async function api(path,body){
@@ -261,6 +261,7 @@ $('sourceReport').onclick=()=>{
   const a=document.createElement('a');a.href=url;a.download='lolo-source-review.json';document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);
 };
 function resetSourceAuthor(){
+  sourceQueue=[];sourceQueueVersion++;sourceMap=null;$('sourceMapDownload').disabled=true;$('sourceQueueList').replaceChildren();$('sourceQueueCount').textContent='';$('sourceCurriculumTitle').value='';$('sourceUnitTitle').value='';$('sourceQueue').disabled=true;
   $('sourceReference').replaceChildren(new Option('اختر جزءًا قارنتَه بالأصل',''));
   for(const id of ['sourceLessonTitle','sourceGoal','sourceQuestion','sourceAnswer'])$(id).value='';
   $('sourceReferenceText').textContent='';$('sourceAuthorStatus').textContent='';$('sourceCreateDraft').disabled=true;
@@ -276,11 +277,11 @@ function updateSourceReferences(){
   if(Array.from(select.options).some(o=>o.value===previous))select.value=previous;
   const row=selectedSourceRow();
   $('sourceReferenceText').textContent=row?.data.text||'';
-  $('sourceCreateDraft').disabled=!row;
+  renderSourceQueue();
 }
 $('sourceReference').onchange=()=>{
   const row=selectedSourceRow();$('sourceReferenceText').textContent=row?.data.text||'';
-  $('sourceCreateDraft').disabled=!row;
+  renderSourceQueue();
   if(row?.data.kind==='heading'&&!$('sourceLessonTitle').value)$('sourceLessonTitle').value=row.data.text.trim().slice(0,200);
 };
 function normalizeReviewReport(report){
@@ -322,24 +323,78 @@ $('sourceRestore').onclick=async()=>{
     $('sourceReview').hidden=false;filterSourceReview();
     status.textContent='تمت استعادة '+reviewRows.length+' جزء. تطابقت بصمة الملف فقط؛ أعد مقارنة النص بالأصل.';
   }catch(e){if(g===generation&&epoch===sourceEpoch)status.textContent='تقرير غير صالح أو يتجاوز الحدود؛ لم يُستعد المحتوى.';}
-  finally{sourceBusy=false;$('sourceRestore').disabled=false;}
+  finally{sourceBusy=false;$('sourceRestore').disabled=false;renderSourceQueue();}
+};
+function sourceItem(){
+  const row=selectedSourceRow(),title=$('sourceLessonTitle').value.trim(),goal=$('sourceGoal').value.trim(),prompt=$('sourceQuestion').value.trim(),answer=$('sourceAnswer').value;
+  const unit=$('sourceUnitTitle').value.trim()||title;
+  if(!row||!title||!goal||!prompt||!['true','false'].includes(answer))return null;
+  if([unit,title,goal,prompt].some(v=>v.length>200))return null;
+  return {ref:row.data.ref,unit,title,goal,prompt,answer:answer==='true'};
+}
+function isReviewed(ref){return reviewRows.some(r=>r.checked&&r.data.ref===ref&&r.data.text.trim());}
+function renderSourceQueue(){
+  const box=$('sourceQueueList');box.replaceChildren();
+  const invalid=sourceQueue.filter(item=>!isReviewed(item.ref)).length;
+  const units=new Set(sourceQueue.map(i=>i.unit)),lessons=new Set(sourceQueue.map(i=>JSON.stringify([i.unit,i.title])));
+  $('sourceQueueCount').textContent=units.size+' وحدة · '+lessons.size+' درس · '+sourceQueue.length+' نشاط'+(invalid?' · '+invalid+' نشاط يحتاج إعادة مراجعة المصدر':'');
+  for(const [i,item] of sourceQueue.entries()){
+    const line=document.createElement('div'),label=document.createElement('span'),remove=document.createElement('button');line.className='cms-row';
+    label.textContent=item.unit+' / '+item.title+' — '+item.prompt+' ('+item.ref+')'+(!isReviewed(item.ref)?' — أعد المراجعة':'');
+    remove.type='button';remove.textContent='حذف من القائمة';remove.disabled=draftBusy;
+    remove.onclick=()=>{if(!canImport()||sourceBusy)return;sourceQueue.splice(i,1);sourceQueueVersion++;sourceMap=null;$('sourceMapDownload').disabled=true;renderSourceQueue();};
+    line.append(label,remove);box.append(line);
+  }
+  $('sourceQueue').disabled=!selectedSourceRow()||draftBusy||sourceBusy;
+  $('sourceCreateDraft').disabled=draftBusy||sourceBusy||(sourceQueue.length?invalid>0:!selectedSourceRow());
+}
+$('sourceQueue').onclick=()=>{
+  if(!canImport()||sourceBusy)return;
+  const item=sourceItem(),status=$('sourceAuthorStatus');
+  if(!item){status.textContent='اختر جزءًا مراجعًا وأدخل بيانات الدرس والإجابة.';return;}
+  if(sourceQueue.length>=300){status.textContent='الحد الأقصى 300 نشاط في قائمة التأليف المؤقتة.';return;}
+  if(sourceQueue.some(i=>i.unit===item.unit&&i.title===item.title&&i.goal!==item.goal)){status.textContent='هذا الدرس موجود بهدف مختلف؛ وحّد الهدف قبل الإضافة.';return;}
+  if(sourceQueue.some(i=>i.unit===item.unit&&i.title===item.title&&i.prompt===item.prompt)){status.textContent='السؤال موجود بالفعل في هذا الدرس.';return;}
+  sourceQueue.push(item);sourceQueueVersion++;sourceMap=null;$('sourceMapDownload').disabled=true;
+  $('sourceQuestion').value='';$('sourceAnswer').value='';renderSourceQueue();status.textContent='تمت إضافة النشاط إلى القائمة المؤقتة.';
+};
+$('sourceQueueClear').onclick=()=>{if(!canImport()||sourceBusy||!sourceQueue.length||!confirm('مسح قائمة التأليف المؤقتة؟'))return;sourceQueue=[];sourceQueueVersion++;sourceMap=null;$('sourceMapDownload').disabled=true;renderSourceQueue();};
+$('sourceMapDownload').onclick=()=>{
+  if(!canImport()||!sourceMap)return;
+  const u=URL.createObjectURL(new Blob([JSON.stringify(sourceMap,null,2)],{type:'application/json'})),a=document.createElement('a');a.href=u;a.download='lolo-lesson-source-map.json';document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(u),1000);
 };
 $('sourceCreateDraft').onclick=async()=>{
   if(!canImport()||sourceBusy)return;
-  const row=selectedSourceRow(),status=$('sourceAuthorStatus');
-  const title=$('sourceLessonTitle').value.trim(),goal=$('sourceGoal').value.trim(),prompt=$('sourceQuestion').value.trim(),answer=$('sourceAnswer').value;
-  if(!row||!title||!goal||!prompt||!['true','false'].includes(answer)){status.textContent='راجع الجزء وأدخل عنوانًا وهدفًا وسؤالًا وحدد الإجابة.';return;}
+  const status=$('sourceAuthorStatus'),single=sourceQueue.length===0,item=single?sourceItem():null;
+  const items=single?(item?[item]:[]):sourceQueue.slice();
+  if(!items.length||items.some(i=>!isReviewed(i.ref))){status.textContent='أضف عناصر صحيحة من أجزاء قارنتها بالأصل.';return;}
+  const title=$('sourceCurriculumTitle').value.trim()||(single?items[0].title:'');
+  if(!title||title.length>200){status.textContent='أدخل اسم المنهج.';return;}
   let prior;try{prior=JSON.parse($('draftJson').value);}catch{prior=sampleCurriculum();}
-  const content={schemaVersion:1,subjectId:prior.subjectId,gradeId:prior.gradeId,title,units:[{id:'unit-1',title,lessons:[{id:'lesson-1',title,goal,activities:[{id:'activity-1',type:'true-false',version:1,prompt,config:{answer:answer==='true'}}]}]}]};
+  const content={schemaVersion:1,subjectId:prior.subjectId,gradeId:prior.gradeId,title,units:[]};
+  const units=new Map(),lessons=new Map(),mapping=[];let activityCount=0;
+  for(const item of items){
+    let unit=units.get(item.unit);
+    if(!unit){unit={id:'unit-'+(units.size+1),title:item.unit,lessons:[]};units.set(item.unit,unit);content.units.push(unit);}
+    const key=JSON.stringify([item.unit,item.title]);let lesson=lessons.get(key);
+    if(!lesson){lesson={id:'lesson-'+(lessons.size+1),title:item.title,goal:item.goal,activities:[]};lessons.set(key,lesson);unit.lessons.push(lesson);}
+    if(lesson.goal!==item.goal){status.textContent='يوجد تعارض في أهداف الدروس.';return;}
+    const activity={id:'activity-'+(++activityCount),type:'true-false',version:1,prompt:item.prompt,config:{answer:item.answer}};lesson.activities.push(activity);
+    mapping.push({unitId:unit.id,lessonId:lesson.id,activityId:activity.id,ref:item.ref});
+  }
+  if(units.size>30||lessons.size>150||content.units.some(u=>u.lessons.length>50||u.lessons.some(l=>l.activities.length>50))){status.textContent='تجاوز حدود المنهج: 30 وحدة، 150 درسًا إجمالًا، 50 درسًا لكل وحدة و50 نشاطًا لكل درس.';return;}
+  if(new TextEncoder().encode(JSON.stringify({content})).length>MAX_IMPORT_BYTES){status.textContent='المسودة أكبر من الحد؛ قسّم المنهج إلى أجزاء.';return;}
   if(!confirmDiscard())return;
-  const g=generation,epoch=sourceEpoch,baseline=$('draftJson').value;draftBusy=true;$('sourceCreateDraft').disabled=true;$('visualEditor').disabled=true;
+  const g=generation,epoch=sourceEpoch,version=sourceQueueVersion,baseline=$('draftJson').value;draftBusy=true;$('sourceCreateDraft').disabled=true;$('visualEditor').disabled=true;renderSourceQueue();
   try{
     const result=await api('/api/draft/check',{content});
-    if(g!==generation||epoch!==sourceEpoch||baseline!==$('draftJson').value)return;
+    if(g!==generation||epoch!==sourceEpoch||version!==sourceQueueVersion||baseline!==$('draftJson').value||items.some(i=>!isReviewed(i.ref)))return;
     if(result.valid!==true){status.textContent='المحتوى غير متوافق مع المحرك؛ راجع الحقول.';return;}
     setDraft({content});draftBaseline='';
-    $('draftStatus').textContent='تم فتح مسودة درس جديدة غير محفوظة من إدخال المحرر. راجع المادة والصف والمحتوى قبل الحفظ.';
-    $('draftStatus').scrollIntoView({block:'nearest'});status.textContent='تم فتح المسودة؛ لم يتم الحفظ أو النشر.';
+    sourceMap={format:1,reviewOnly:true,source:reviewMeta,createdCurriculum:{title,subjectId:content.subjectId,gradeId:content.gradeId},mapping};
+    $('sourceMapDownload').disabled=false;
+    $('draftStatus').textContent=single?'تم فتح مسودة درس جديدة غير محفوظة من إدخال المحرر. راجع المادة والصف والمحتوى قبل الحفظ.':'تم فتح مسودة منهج جديدة غير محفوظة: '+units.size+' وحدة، '+lessons.size+' درس، '+activityCount+' نشاط. راجع المحتوى قبل الحفظ.';
+    $('draftStatus').scrollIntoView({block:'nearest'});status.textContent='تم فتح المسودة؛ لم يتم الحفظ أو النشر. نزّل خريطة المراجع قبل مسح المصدر.';
   }catch{if(g===generation)status.textContent='تعذر فحص المسودة.';}
   finally{draftBusy=false;$('visualEditor').disabled=false;updateSourceReferences();}
 };
@@ -395,7 +450,7 @@ $('sourceInspect').onclick=async()=>{
     if(active()){progress.hidden=true;resetSourceReview();status.textContent=e.status===401||e.status===403?'انتهت الجلسة أو لا توجد صلاحية.':'تعذر إكمال قراءة الملف. تحقق من سلامته وحدود النص أو حاول مرة أخرى؛ لم يتم حفظ أي منهج.';}
   }finally{
     if(uid){if(sourceUpload===uid)sourceUpload=null;try{await api('/api/draft/source/cancel',{id:uid});}catch{}}
-    sourceBusy=false;$('sourceInspect').disabled=false;
+    sourceBusy=false;$('sourceInspect').disabled=false;renderSourceQueue();
   }
 };
 function canImport(){return editorReady&&!!identity?.permissions.includes('curriculum:edit')&&!draftBusy;}
