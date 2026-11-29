@@ -32,6 +32,17 @@ class SourceImportTests(unittest.TestCase):
         self.assertIn("NO_EXTRACTABLE_TEXT",result["warnings"])
         self.assertIn("POSSIBLE_SCAN_OR_LOW_TEXT",result["warnings"])
         self.assertEqual(result["blocks"][0]["ref"],"page:1")
+    def test_pdf_page_batches_and_limits(self):
+        from pypdf import PdfWriter
+        w=PdfWriter()
+        for _ in range(51):w.add_blank_page(width=200,height=200)
+        f=io.BytesIO();w.write(f)
+        a=extract("pdf",f.getvalue(),1)
+        b=extract("pdf",f.getvalue(),26)
+        c=extract("pdf",f.getvalue(),51)
+        self.assertEqual((a["totalPages"],a["nextPage"],b["nextPage"],c["nextPage"]),(51,26,51,None))
+        self.assertEqual((len(a["blocks"]),len(b["blocks"]),len(c["blocks"])),(25,25,1))
+        self.assertEqual(c["blocks"][0]["ref"],"page:51")
     def test_invalid_and_expanded_archive(self):
         with self.assertRaises(SourceError):
             inspect_source("pdf","!!!")
@@ -40,6 +51,6 @@ class SourceImportTests(unittest.TestCase):
         f=io.BytesIO()
         with zipfile.ZipFile(f,"w",compression=zipfile.ZIP_DEFLATED) as z:
             z.writestr("[Content_Types].xml","x")
-            z.writestr("word/document.xml","x"*13000000)
+            z.writestr("word/document.xml","x"*68000000)
         with self.assertRaisesRegex(SourceError,"ARCHIVE_LIMIT"):
             extract("docx",f.getvalue())
