@@ -81,10 +81,15 @@ class DraftTests(unittest.TestCase):
             self.assertEqual(db.execute("SELECT count(*) FROM lolo_cms_source_chunks WHERE upload_id=%s",(uid,)).fetchone()[0],0)
 
     def test_ai_owner_consent_quota_and_no_retry(self):
-        from ai_curriculum import generate,capabilities
+        from ai_curriculum import generate,capabilities,configuration
         from unittest.mock import Mock
         editor,teacher,owner=self.tokens
         env={"LOLO_ADMIN_AI_ENABLED":"true","LOLO_ADMIN_AI_MODEL":"fixture/model","LOLO_ADMIN_AI_GATEWAY_KEY":"synthetic-test-key"}
+        oidc={"LOLO_ADMIN_AI_ENABLED":"true","LOLO_ADMIN_AI_MODEL":"fixture/model","LOLO_ADMIN_AI_USE_OIDC":"true","VERCEL_ENV":"production","VERCEL_OIDC_TOKEN":"fixture-oidc"}
+        self.assertEqual(configuration(oidc),("fixture/model","fixture-oidc"))
+        self.assertIsNone(configuration({**oidc,"VERCEL_ENV":"preview"}))
+        self.assertIsNone(configuration({**oidc,"LOLO_ADMIN_AI_USE_OIDC":"false"}))
+        self.assertEqual(configuration({**oidc,"LOLO_ADMIN_AI_GATEWAY_KEY":"explicit"}),("fixture/model","explicit"))
         mock=Mock(return_value='{"fixture":true}')
         def body():
             uid=str(uuid.uuid4())
