@@ -403,6 +403,7 @@ function clearAiCandidate(){
   aiCandidate=null;$('aiSummary').replaceChildren();$('aiCompared').checked=false;$('aiCompared').disabled=true;$('aiApply').disabled=true;
 }
 function clearAiPacket(){
+  $('aiReadyStatus').textContent='حدد الاسم والأجزاء المراجعة ثم اضغط توليد.';$('aiOneClick').disabled=true;
   aiDirectCaps=null;aiAttempted=null;$('aiDirect').hidden=true;$('aiConsent').checked=false;$('aiGenerate').disabled=true;
   aiPacketData=null;clearAiCandidate();$('aiCopy').disabled=true;$('aiPrompt').value='';$('aiPrompt').hidden=true;$('aiDownload').disabled=true;$('aiValidate').disabled=true;
 }
@@ -410,11 +411,11 @@ function refreshAiRefs(){
   const select=$('aiRefs'),old=new Set(Array.from(select.selectedOptions,o=>o.value));
   select.replaceChildren();
   for(const row of reviewRows){if(row.checked&&row.data.text.trim()){const option=new Option(row.data.ref+' — '+row.data.text.slice(0,70),row.data.ref);option.selected=old.has(row.data.ref);select.add(option);}}
-  updateAiCount();
+  updateAiCount();updateAiOneClick();
   if(aiPacketData&&aiPacketData.refs.some(ref=>!isReviewed(ref))){clearAiPacket();$('aiStatus').textContent='أُلغي الطلب لأن مراجعة أحد المصادر أُلغيت.';}
 }
-$('aiTitle').oninput=()=>{clearAiPacket();$('aiStatus').textContent='';};
-$('aiRefs').onchange=()=>{clearAiPacket();updateAiCount();$('aiStatus').textContent='';};
+$('aiTitle').oninput=()=>{clearAiPacket();$('aiStatus').textContent='';updateAiOneClick();};
+$('aiRefs').onchange=()=>{clearAiPacket();updateAiCount();$('aiStatus').textContent='';updateAiOneClick();};
 $('aiResult').oninput=()=>{clearAiCandidate();$('aiStatus').textContent='';};
 function aiPacketCurrent(packet){
   return !!packet&&packet===aiPacketData&&packet.epoch===sourceEpoch&&packet.g===generation&&packet.refs.every(isReviewed);
@@ -441,7 +442,7 @@ $('aiPacket').onclick=()=>{
   aiPacketData={id,target,refs,epoch:sourceEpoch,g:generation,examples:examples.map(e=>e.type)};
   $('aiPrompt').value=prompt;$('aiPrompt').hidden=false;$('aiCopy').disabled=false;$('aiDownload').disabled=false;$('aiValidate').disabled=false;
   status.textContent='تم تجهيز الطلب محليًا. يمكنك نسخه لخدمة AI تختارها بعد مراجعة الحقوق والخصوصية. لم يُرسل أي نص تلقائيًا.';
-  loadAiDirect(aiPacketData);
+  return loadAiDirect(aiPacketData);
 };
 $('aiDownload').onclick=()=>{
   if(!canImport()||!aiPacketCurrent(aiPacketData))return;
@@ -449,15 +450,27 @@ $('aiDownload').onclick=()=>{
 };
 async function loadAiDirect(packet){
   if(identity?.role!=='owner')return;
+  $('aiReadyStatus').textContent='جارٍ التحقق من توفر المحرك…';
   try{
     const caps=await api('/api/draft/ai/capabilities');
-    if(!aiPacketCurrent(packet)||!caps.enabled)return;
+    if(!aiPacketCurrent(packet))return;
+    if(!caps.enabled){$('aiReadyStatus').textContent=caps.reason==='migration_required'?'يحتاج المحرك إلى جدول الاستخدام في قاعدة الإدارة.':'التوليد المباشر غير متاح؛ إعداد اتصال المحرك غير مكتمل.';return;}
+    $('aiReadyStatus').textContent='المحرك متاح. وافق على إرسال النص ثم اضغط توليد.';
     aiDirectCaps=caps;$('aiDirect').hidden=false;
     $('aiDirectInfo').textContent='المحرك: '+caps.model+' — حد '+caps.dailyRequests+' طلبات خلال 24 ساعة، حتى '+caps.maxOutputTokens+' رمز إخراج لكل طلب. قد تُحسب تكلفة حتى عند فشل الطلب.';
     updateAiDirect();
-  }catch{/* Manual handoff remains available. */}
+  }catch{if(aiPacketCurrent(packet))$('aiReadyStatus').textContent='تعذر التحقق من المحرك. أعد المحاولة بعد عودة الاتصال.';}
 }
+function updateAiOneClick(){
+  $('aiOneClick').disabled=identity?.role!=='owner'||aiBusy||!reviewMeta||!$('aiTitle').value.trim()||!$('aiRefs').selectedOptions.length;
+}
+$('aiOneClick').onclick=async()=>{
+  if(!canImport()||sourceBusy||aiBusy)return;
+  await $('aiPacket').onclick();
+  if(aiDirectCaps&&aiPacketCurrent(aiPacketData))$('aiDirect').scrollIntoView({block:'nearest'});
+};
 function updateAiDirect(){
+  updateAiOneClick();
   $('aiGenerate').disabled=!aiDirectCaps||!aiPacketCurrent(aiPacketData)||!$('aiConsent').checked||aiBusy||aiAttempted===aiPacketData?.id;
 }
 $('aiConsent').onchange=updateAiDirect;
@@ -465,6 +478,7 @@ $('aiGenerate').onclick=async()=>{
   const packet=aiPacketData;
   if(identity?.role!=='owner'||!canImport()||sourceBusy||aiBusy||!aiDirectCaps||!aiPacketCurrent(packet)||!$('aiConsent').checked||aiAttempted===packet.id)return;
   if(!confirm('إرسال الأجزاء المختارة إلى مزود AI الخارجي؟ قد تُحسب تكلفة ولا توجد إعادة تلقائية.'))return;
+  let generated=false;
   const status=$('aiStatus');clearAiCandidate();aiAttempted=packet.id;aiBusy=true;updateAiDirect();$('aiValidate').disabled=true;
   status.textContent='جارٍ التوليد… لا يُحفظ أو يُنشر أي محتوى تلقائيًا.';
   try{
@@ -472,9 +486,10 @@ $('aiGenerate').onclick=async()=>{
     if(!aiPacketCurrent(packet)||!canImport())return;
     if(typeof response.result!=='string'||response.result.length>250000)throw Error('Invalid response');
     $('aiResult').value=response.result;
-    status.textContent='وصلت نتيجة التوليد. اضغط فحص النتيجة ثم راجع المحتوى والمراجع.';
+    generated=true;status.textContent='وصلت نتيجة التوليد. جارٍ فحص التوافق والمراجع…';
   }catch(e){if(aiPacketCurrent(packet))status.textContent=e.status===429?'بلغت حد الطلبات أو رصيد المزود.':'تعذر إكمال الطلب؛ لا توجد إعادة تلقائية. النقل اليدوي ما زال متاحًا.';}
   finally{aiBusy=false;$('aiValidate').disabled=!aiPacketCurrent(aiPacketData);updateAiDirect();}
+  if(generated&&aiPacketCurrent(packet))await $('aiValidate').onclick();
 };
 function validateAiEnvelope(value,packet){
   const obj=x=>x&&typeof x==='object'&&!Array.isArray(x);
@@ -517,7 +532,7 @@ $('aiValidate').onclick=async()=>{
       body.textContent='الهدف: '+l.goal+'\nالمراجع: '+refs.join('، ')+'\n\n'+l.activities.map(a=>a.prompt+'\n'+JSON.stringify(a.config)).join('\n\n')+'\n\nالنص المرجعي:\n'+refs.map(ref=>ref+' — '+reviewRows.find(r=>r.data.ref===ref).data.text).join('\n\n');
       details.append(heading,body);summary.append(details);
     }
-    aiCandidate={packet,raw,content:v.content,references:v.references};$('aiCompared').disabled=false;status.textContent='اجتازت المسودة فحص التوافق. راجع '+v.all.length+' درسًا ومراجعها قبل فتح المحرر.';
+    aiCandidate={packet,raw,content:v.content,references:v.references};$('aiCompared').disabled=false;$('aiSummary').scrollIntoView({block:'nearest'});status.textContent='اجتازت المسودة فحص التوافق. راجع '+v.all.length+' درسًا ومراجعها قبل فتح المحرر.';
   }catch{if(aiPacketCurrent(packet))status.textContent='تعذر فحص النتيجة على الخادم.';}
   finally{aiBusy=false;$('aiValidate').disabled=!aiPacketCurrent(aiPacketData);updateAiDirect();}
 };

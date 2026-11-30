@@ -16,6 +16,9 @@ DAILY_REQUESTS=3
 def configuration(env):
     model=env.get("LOLO_ADMIN_AI_MODEL","")
     key=env.get("LOLO_ADMIN_AI_GATEWAY_KEY","")
+    # Explicit opt-in only on the hosted production server; never receive credentials in JSON.
+    if not key and env.get("LOLO_ADMIN_AI_USE_OIDC")=="true" and env.get("VERCEL_ENV")=="production":
+        key=env.get("VERCEL_OIDC_TOKEN","")
     if env.get("LOLO_ADMIN_AI_ENABLED")!="true" or not key or not re.fullmatch(r"[a-zA-Z0-9_-]+/[a-zA-Z0-9._-]+",model):
         return None
     return model,key
@@ -23,11 +26,12 @@ def configuration(env):
 def capabilities(store,token,env):
     identity=store.inspect(token,"curriculum:edit")
     config=configuration(env)
-    if identity["role"]!="owner" or not config:return {"enabled":False}
+    if identity["role"]!="owner":return {"enabled":False,"reason":"owner_required"}
+    if not config:return {"enabled":False,"reason":"not_configured"}
     with store.connect() as db:
         store.authorize(db,token,"admin:manage")
         ready=db.execute("SELECT to_regclass('lolo_cms_ai_requests') IS NOT NULL").fetchone()[0]
-    return {"enabled":bool(ready),"model":config[0],"dailyRequests":DAILY_REQUESTS,"maxOutputTokens":MAX_TOKENS}
+    return {"enabled":bool(ready),"reason":"ready" if ready else "migration_required","model":config[0],"dailyRequests":DAILY_REQUESTS,"maxOutputTokens":MAX_TOKENS}
 
 class NoRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self,*args,**kwargs):

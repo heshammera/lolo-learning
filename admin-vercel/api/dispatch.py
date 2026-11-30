@@ -184,8 +184,15 @@ class handler(BaseHTTPRequestHandler):
             if path=="/activity-engine.js":
                 store.inspect(token,"library:read")
                 return self.reply(200,(ROOT/"activity-engine.js").read_bytes(),"text/javascript; charset=utf-8")
-            if path=="/api/draft/ai/capabilities":return self.reply(200,ai_capabilities(store,token,os.environ))
-            if path=="/api/draft/ai/generate":return self.reply(200,ai_generate(store,token,body,os.environ))
+            if path in ("/api/draft/ai/capabilities","/api/draft/ai/generate"):
+                ai_env=dict(os.environ)
+                # Vercel provides its request-scoped OIDC credential via the platform header.
+                # Only this fixed provider endpoint consumes it; never return/log it or accept a key in the request body.
+                if ai_env.get("VERCEL_ENV")=="production" and ai_env.get("LOLO_ADMIN_AI_USE_OIDC")=="true":
+                    oidc=self.headers.get("x-vercel-oidc-token","")
+                    if oidc:ai_env["VERCEL_OIDC_TOKEN"]=oidc
+                if path.endswith("/capabilities"):return self.reply(200,ai_capabilities(store,token,ai_env))
+                return self.reply(200,ai_generate(store,token,body,ai_env))
             if path=="/api/draft/source/capabilities":return self.reply(200,source_capabilities(store,token))
             if path=="/api/drafts":return self.reply(200,drafts.list(token))
             if path=="/api/draft/read":return self.reply(200,drafts.read(token,body["id"]))
