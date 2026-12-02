@@ -20,3 +20,6 @@ Sources: README.md, OFFLINE_ARCHITECTURE.md, ANDROID_SIGNING.md, https://github.
 
 ## Continuity guard proposal (2026-12-02)
 Added a PR path check and unit tests on development/documentation-guard. Requires HANDOVER and PROJECT_STATUS changes for non-documentation paths; checks file presence, not truth or completeness. CI execution and required branch protection are not yet verified. Portable environment PR #104 remains pending verification. Next: verify guard tests and CI before merge, then owner configures required check if approved.
+
+## Portable environment reconciliation (2026-12-02)
+PR #104 original portable workflow runs #1/#2 succeeded per owner screenshots; #105 guard run #1 succeeded and merged; #106 recovery documentation merged. #104 later became unmergeable. Recreated its five configuration/documentation files on current main without changing application runtime. New PR checks and actual Codespaces startup remain pending. Branch protection and independent backup not configured.
