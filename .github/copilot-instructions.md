@@ -1,0 +1,1 @@
+Read AGENTS.md and START_HERE.md before making changes. Follow the linked handover, verification and checkpoint protocol. Do not claim tests or deployments without evidence. Preserve owner authorization and all security rules.
