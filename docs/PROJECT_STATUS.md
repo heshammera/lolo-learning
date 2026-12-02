@@ -17,3 +17,9 @@ Snapshot 2026-12-02; baseline 1581b1c. Status dimensions are independent: implem
 | Subscription | Historical commits describe synthetic renewal, prorated Plus-to-Family upgrade, expiry directory | Real billing/payment, entitlements, reconciliation, consent and commercial readiness |
 | Security/operations | README warns per-process rate limiting; role-boundary commits exist | Central limits, backups/restoration, privacy, production observability |
 Sources: README.md, OFFLINE_ARCHITECTURE.md, ANDROID_SIGNING.md, https://github.com/heshammera/lolo-learning/commits/main/ and Vercel deployment history. This audit did not run tests or access production data. No numerical completion percentage is an acceptance criterion.
+
+## Continuity guard proposal (2026-12-02)
+Added a PR path check and unit tests on development/documentation-guard. Requires HANDOVER and PROJECT_STATUS changes for non-documentation paths; checks file presence, not truth or completeness. CI execution and required branch protection are not yet verified. Portable environment PR #104 remains pending verification. Next: verify guard tests and CI before merge, then owner configures required check if approved.
+
+## Portable development checkpoint (2026-12-02)
+PR #104 adds Dev Container configuration and setup/smoke scripts. Owner screenshots show Portable development verification runs #1 and #2 successful before this documentation update. Recheck current PR checks after update. Actual Codespaces build, physical Android testing and external backups remain unverified. PR #105 guard and #106 recovery runbooks merged. Next: verify current checks, merge #104, test private Codespace and configure owner-approved branch rules.
