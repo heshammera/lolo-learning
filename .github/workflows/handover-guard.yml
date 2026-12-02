@@ -1,0 +1,21 @@
+name: Handover continuity
+on:
+  pull_request:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  handover:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - run: python -m unittest discover -s tests -p test_handover_guard.py -v
+      - name: Verify changed paths
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: python scripts/check_handover.py "$BASE_SHA" HEAD
